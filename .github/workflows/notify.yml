@@ -3,7 +3,7 @@ name: Auto-Notification Compil
 on:
   push:
     branches:
-      - main  # Se déclenche à chaque modification sur la branche main
+      - main
 
 jobs:
   build-and-notify:
@@ -12,7 +12,11 @@ jobs:
       - name: Checkout du code
         uses: actions/checkout@v4
 
-      # Étape 1 : Configurer l'environnement Java nécessaire pour compiler Android
+      # ÉTAPE AJOUTÉE : Recréer le fichier de configuration Google manquant pour la compilation
+      - name: Restaurer google-services.json
+        run: |
+          echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
+
       - name: Configuration de Java JDK 17
         uses: actions/setup-java@v4
         with:
@@ -20,29 +24,25 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
-      # Étape 2 : Donner les permissions d'exécution au compilateur Gradle
       - name: Autoriser Gradle
         run: chmod +x gradlew
 
-      # Étape 3 : Lancer la compilation automatique de l'APK de production
+      # Compilation de l'APK
       - name: Compilation de l'APK (Release)
         run: ./gradlew assembleRelease
 
-      # Étape 4 : Mettre à disposition l'APK généré pour le télécharger sur GitHub
       - name: Sauvegarder l'APK généré
         uses: actions/upload-artifact@v4
         with:
           name: application-apk
           path: app/build/outputs/apk/release/*.apk
 
-      # Étape 5 : Authentification sécurisée à Firebase
       - name: Authentification Firebase
         id: auth
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
 
-      # Étape 6 : Envoyer la notification push
       - name: Envoyer la notification Push
         run: |
           PROJECT_ID=$(echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}' | jq -r '.project_id')
