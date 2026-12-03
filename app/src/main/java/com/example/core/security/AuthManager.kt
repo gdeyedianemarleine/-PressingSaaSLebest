@@ -96,7 +96,10 @@ fun onGoogleSignInClicked(
         onAuthError("Configuration Google Sign-In manquante : default_web_client_id introuvable")
         return
     }
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    
+    // CORRECTION ICI : Utilisation correcte de l'initialisation de GetSignInWithGoogleOption
+    val signInOption = GetSignInWithGoogleOption(serverClientId = clientId)
+    
     val request = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
         .build()
