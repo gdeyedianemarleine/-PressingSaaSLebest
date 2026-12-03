@@ -1,0 +1,714 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and UI preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "activeTenantId": { "type": "string" },
+        "activeAgencyId": { "type": "string" },
+        "biometricLockEnabled": { "type": "boolean" },
+        "darkModePref": { "type": "string", "enum": ["system", "light", "dark"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "TenantLink": {
+      "title": "TenantLink",
+      "description": "User index linking to accessible pressing tenants.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "tenantName": { "type": "string" },
+        "roleId": { "type": "string" },
+        "agencyIds": { "type": "array" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "tenantId", "tenantName", "roleId", "active", "createdAt", "updatedAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Pressing company configuration and multi-tenant root.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "name": { "type": "string" },
+        "legalName": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "currency": { "type": "string" },
+        "timezone": { "type": "string" },
+        "taxRatePercent": { "type": "number" },
+        "receiptPrefix": { "type": "string" },
+        "defaultDelayHours": { "type": "integer" },
+        "subscriptionPlan": { "type": "string" },
+        "status": { "type": "string" },
+        "catalogConfirmed": { "type": "boolean" },
+        "photoRetentionDays": { "type": "integer" },
+        "enabledModules": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "currency", "timezone", "status", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Agency": {
+      "title": "Agency",
+      "description": "Physical pressing branch / agency.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "name": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "openingHours": { "type": "string" },
+        "active": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "name", "active", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Membership": {
+      "title": "Membership",
+      "description": "RBAC membership inside a tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "roleId": { "type": "string" },
+        "agencyIds": { "type": "array" },
+        "active": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "uid", "displayName", "roleId", "active", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "CRM customer record.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "name": { "type": "string" },
+        "phonePrimary": { "type": "string" },
+        "phoneSecondary": { "type": "string" },
+        "address": { "type": "string" },
+        "quarter": { "type": "string" },
+        "email": { "type": "string" },
+        "customerType": { "type": "string" },
+        "preferences": { "type": "string" },
+        "consentSms": { "type": "boolean" },
+        "consentWhatsapp": { "type": "boolean" },
+        "loyaltyPoints": { "type": "integer" },
+        "balanceDueXof": { "type": "integer" },
+        "claimsCount": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "name", "phonePrimary", "customerType", "archived", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CatalogItem": {
+      "title": "CatalogItem",
+      "description": "Service and article tariff entry.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "pricingMode": { "type": "string" },
+        "washPriceXof": { "type": "integer" },
+        "ironPriceXof": { "type": "integer" },
+        "dryCleanPriceXof": { "type": "integer" },
+        "expressExtraXof": { "type": "integer" },
+        "stainExtraXof": { "type": "integer" },
+        "proPriceXof": { "type": "integer" },
+        "taxPercent": { "type": "number" },
+        "active": { "type": "boolean" },
+        "version": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "name", "category", "pricingMode", "washPriceXof", "active", "version", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Laundry/pressing customer order.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "number": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "status": { "type": "string" },
+        "express": { "type": "boolean" },
+        "promisedAtEpochMs": { "type": "integer" },
+        "subtotalXof": { "type": "integer" },
+        "discountXof": { "type": "integer" },
+        "taxXof": { "type": "integer" },
+        "deliveryFeeXof": { "type": "integer" },
+        "totalXof": { "type": "integer" },
+        "paidXof": { "type": "integer" },
+        "balanceXof": { "type": "integer" },
+        "itemCount": { "type": "integer" },
+        "notes": { "type": "string" },
+        "cancelReason": { "type": "string" },
+        "pickupSignatureNote": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "number", "customerId", "customerName", "status", "totalXof", "paidXof", "balanceXof", "itemCount", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "OrderLine": {
+      "title": "OrderLine",
+      "description": "Order line item with tariff snapshot.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "catalogItemId": { "type": "string" },
+        "articleName": { "type": "string" },
+        "serviceType": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "unitPriceXof": { "type": "integer" },
+        "supplementsXof": { "type": "integer" },
+        "lineTotalXof": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "orderId", "articleName", "serviceType", "quantity", "unitPriceXof", "lineTotalXof", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Garment": {
+      "title": "Garment",
+      "description": "Individual physical garment tracked across workshop stages.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "lineId": { "type": "string" },
+        "code": { "type": "string" },
+        "pieceRank": { "type": "integer" },
+        "pieceTotal": { "type": "integer" },
+        "articleName": { "type": "string" },
+        "serviceType": { "type": "string" },
+        "color": { "type": "string" },
+        "brand": { "type": "string" },
+        "size": { "type": "string" },
+        "material": { "type": "string" },
+        "initialState": { "type": "string" },
+        "accessories": { "type": "string" },
+        "stainsNote": { "type": "string" },
+        "tearsNote": { "type": "string" },
+        "specialInstructions": { "type": "string" },
+        "stage": { "type": "string" },
+        "assignedOperatorUid": { "type": "string" },
+        "assignedOperatorName": { "type": "string" },
+        "batchId": { "type": "string" },
+        "rackLocation": { "type": "string" },
+        "beforePhotoUri": { "type": "string" },
+        "afterPhotoUri": { "type": "string" },
+        "damagedBlocked": { "type": "boolean" },
+        "express": { "type": "boolean" },
+        "qualityPassed": { "type": "boolean" },
+        "reworkReason": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "orderId", "code", "articleName", "serviceType", "stage", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Payment or refund transaction in XOF.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "customerId": { "type": "string" },
+        "amountXof": { "type": "integer" },
+        "method": { "type": "string" },
+        "providerRef": { "type": "string" },
+        "status": { "type": "string" },
+        "refund": { "type": "boolean" },
+        "refundReason": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "orderId", "amountXof", "method", "status", "idempotencyKey", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CashSession": {
+      "title": "CashSession",
+      "description": "Cash register shift session.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "cashierUid": { "type": "string" },
+        "cashierName": { "type": "string" },
+        "openingXof": { "type": "integer" },
+        "cashInXof": { "type": "integer" },
+        "cashOutXof": { "type": "integer" },
+        "expectedXof": { "type": "integer" },
+        "countedXof": { "type": "integer" },
+        "varianceXof": { "type": "integer" },
+        "status": { "type": "string" },
+        "closureNote": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "cashierUid", "openingXof", "expectedXof", "status", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CashMovement": {
+      "title": "CashMovement",
+      "description": "Cash register movement (entry or exit).",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "direction": { "type": "string" },
+        "amountXof": { "type": "integer" },
+        "reason": { "type": "string" },
+        "sourceId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "sessionId", "direction", "amountXof", "reason", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Account": {
+      "title": "Account",
+      "description": "SYSCOHADA chart of accounts item.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "code": { "type": "string" },
+        "label": { "type": "string" },
+        "accountType": { "type": "string" },
+        "active": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "code", "label", "accountType", "active", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Immutable SYSCOHADA double-entry accounting record.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "journalType": { "type": "string" },
+        "reference": { "type": "string" },
+        "description": { "type": "string" },
+        "periodKey": { "type": "string" },
+        "status": { "type": "string" },
+        "totalDebitXof": { "type": "integer" },
+        "totalCreditXof": { "type": "integer" },
+        "reversalOfId": { "type": "string" },
+        "sourceId": { "type": "string" },
+        "linesSummary": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "journalType", "reference", "periodKey", "status", "totalDebitXof", "totalCreditXof", "linesSummary", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StockItem": {
+      "title": "StockItem",
+      "description": "Inventory consumable item.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "name": { "type": "string" },
+        "unit": { "type": "string" },
+        "quantity": { "type": "number" },
+        "minThreshold": { "type": "number" },
+        "unitCostXof": { "type": "integer" },
+        "expiryDateText": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "name", "unit", "quantity", "minThreshold", "unitCostXof", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Stock movement audit entry.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "itemId": { "type": "string" },
+        "itemName": { "type": "string" },
+        "quantityDelta": { "type": "number" },
+        "unitCostXof": { "type": "integer" },
+        "reason": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "itemId", "quantityDelta", "reason", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Supplier contact and debt balance.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "debtXof": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "name", "phone", "debtXof", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Supplier purchase order.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "summary": { "type": "string" },
+        "totalXof": { "type": "integer" },
+        "status": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "supplierId", "totalXof", "status", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Staff HR and attendance record.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "roleId": { "type": "string" },
+        "schedule": { "type": "string" },
+        "presentToday": { "type": "boolean" },
+        "lastCheckInText": { "type": "string" },
+        "tasksCompleted": { "type": "integer" },
+        "absencesCount": { "type": "integer" },
+        "leaveDays": { "type": "integer" },
+        "bonusXof": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "name", "roleId", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Machine": {
+      "title": "Machine",
+      "description": "Workshop equipment and maintenance record.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "name": { "type": "string" },
+        "machineType": { "type": "string" },
+        "status": { "type": "string" },
+        "nextMaintenanceText": { "type": "string" },
+        "breakdownNote": { "type": "string" },
+        "maintenanceCostXof": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "name", "machineType", "status", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Delivery": {
+      "title": "Delivery",
+      "description": "Pickup or delivery mission.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "address": { "type": "string" },
+        "missionType": { "type": "string" },
+        "driverName": { "type": "string" },
+        "status": { "type": "string" },
+        "feeXof": { "type": "integer" },
+        "proofNote": { "type": "string" },
+        "failureReason": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "orderId", "address", "missionType", "status", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PrintJob": {
+      "title": "PrintJob",
+      "description": "Thermal print job and reprint log.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "documentType": { "type": "string" },
+        "protocol": { "type": "string" },
+        "paperWidthMm": { "type": "integer" },
+        "copies": { "type": "integer" },
+        "duplicate": { "type": "boolean" },
+        "state": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "documentType", "protocol", "paperWidthMm", "state", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "NotificationRecord": {
+      "title": "NotificationRecord",
+      "description": "Client notification or support/rating item.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "channel": { "type": "string" },
+        "category": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string" },
+        "rating": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "channel", "category", "message", "status", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AiLog": {
+      "title": "AiLog",
+      "description": "Gemini AI inference log and human validation status.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "featureCode": { "type": "string" },
+        "promptSummary": { "type": "string" },
+        "responseSummary": { "type": "string" },
+        "humanValidated": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "agencyId", "featureCode", "promptSummary", "responseSummary", "humanValidated", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditEvent": {
+      "title": "AuditEvent",
+      "description": "Immutable security and business audit event.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "agencyId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "summary": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "actorUid", "action", "entityType", "entityId", "summary", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SaasSubscriptionPlan": {
+      "title": "SaasSubscriptionPlan",
+      "description": "SaaS subscription tier (5 000 / 8 000 FCFA) and feature toggles managed by the Super-Admin.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "monthlyPriceXof": { "type": "integer" },
+        "billingCycle": { "type": "string" },
+        "description": { "type": "string" },
+        "maxAgencies": { "type": "integer" },
+        "maxStaff": { "type": "integer" },
+        "enabledFeatures": { "type": "array" },
+        "customFeatures": { "type": "array" },
+        "active": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "monthlyPriceXof", "billingCycle", "maxAgencies", "maxStaff", "enabledFeatures", "customFeatures", "active", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile scoped strictly to authenticated uid."
+    },
+    "/users/{userId}/tenantLinks/{tenantId}": {
+      "schema": { "$ref": "#/entities/TenantLink" },
+      "description": "Tenants accessible to this user."
+    },
+    "/saasPlans/{planId}": {
+      "schema": { "$ref": "#/entities/SaasSubscriptionPlan" },
+      "description": "Global SaaS subscription plans (5 000 / 8 000 FCFA) writable only by the platform Super-Admin."
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Pressing tenant root document."
+    },
+    "/tenants/{tenantId}/agencies/{agencyId}": {
+      "schema": { "$ref": "#/entities/Agency" },
+      "description": "Branches inside a tenant."
+    },
+    "/tenants/{tenantId}/memberships/{memberUid}": {
+      "schema": { "$ref": "#/entities/Membership" },
+      "description": "Staff RBAC memberships inside a tenant."
+    },
+    "/tenants/{tenantId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "CRM customers scoped to tenant."
+    },
+    "/tenants/{tenantId}/catalogItems/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogItem" },
+      "description": "Catalog items and tariffs scoped to tenant."
+    },
+    "/tenants/{tenantId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Orders scoped to tenant."
+    },
+    "/tenants/{tenantId}/orderLines/{lineId}": {
+      "schema": { "$ref": "#/entities/OrderLine" },
+      "description": "Order line items scoped to tenant."
+    },
+    "/tenants/{tenantId}/garments/{garmentId}": {
+      "schema": { "$ref": "#/entities/Garment" },
+      "description": "Individual garment tracking scoped to tenant."
+    },
+    "/tenants/{tenantId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Payments and refunds scoped to tenant."
+    },
+    "/tenants/{tenantId}/cashSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/CashSession" },
+      "description": "Cash register sessions scoped to tenant."
+    },
+    "/tenants/{tenantId}/cashMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/CashMovement" },
+      "description": "Cash register movements scoped to tenant."
+    },
+    "/tenants/{tenantId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/Account" },
+      "description": "SYSCOHADA accounts scoped to tenant."
+    },
+    "/tenants/{tenantId}/journalEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Immutable double-entry accounting records scoped to tenant."
+    },
+    "/tenants/{tenantId}/stockItems/{itemId}": {
+      "schema": { "$ref": "#/entities/StockItem" },
+      "description": "Inventory items scoped to tenant."
+    },
+    "/tenants/{tenantId}/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Inventory movements scoped to tenant."
+    },
+    "/tenants/{tenantId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Suppliers scoped to tenant."
+    },
+    "/tenants/{tenantId}/purchaseOrders/{poId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "Supplier purchase orders scoped to tenant."
+    },
+    "/tenants/{tenantId}/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Staff directory and attendance scoped to tenant."
+    },
+    "/tenants/{tenantId}/machines/{machineId}": {
+      "schema": { "$ref": "#/entities/Machine" },
+      "description": "Machines and maintenance scoped to tenant."
+    },
+    "/tenants/{tenantId}/deliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/Delivery" },
+      "description": "Deliveries and pickups scoped to tenant."
+    },
+    "/tenants/{tenantId}/printJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/PrintJob" },
+      "description": "Thermal print jobs scoped to tenant."
+    },
+    "/tenants/{tenantId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationRecord" },
+      "description": "Notifications and client portal interactions scoped to tenant."
+    },
+    "/tenants/{tenantId}/aiLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AiLog" },
+      "description": "Gemini AI logs scoped to tenant."
+    },
+    "/tenants/{tenantId}/auditEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/AuditEvent" },
+      "description": "Immutable audit log scoped to tenant."
+    }
+  }
+}

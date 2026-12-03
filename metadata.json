@@ -1,0 +1,6 @@
+{
+  "name": "Pressing Pro",
+  "description": "Application intelligente de gestion de pressing, laverie, blanchisserie et repassage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
