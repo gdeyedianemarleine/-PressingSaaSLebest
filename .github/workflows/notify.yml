@@ -1,0 +1,37 @@
+name: Auto-Notification Compil
+
+on:
+  push:
+    branches:
+      - main  # Déclenche l'action à chaque fois que vous modifiez le code sur 'main'
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout du code
+        uses: actions/checkout@v4
+
+      # Génère automatiquement un jeton d'accès temporaire sécurisé
+      - name: Authentification Firebase
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+
+      - name: Envoyer la notification Push
+        run: |
+          PROJECT_ID=$(echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}' | jq -r '.project_id')
+          
+          curl -X POST "https://googleapis.com" \
+          -H "Authorization: Bearer ${{ steps.auth.outputs.access_token }}" \
+          -H "Content-Type: application/json" \
+          -d '{
+            "message": {
+              "topic": "mises_a_jour",
+              "notification": {
+                "title": "Application mise à jour !",
+                "body": "De nouvelles fonctionnalités IA (Gemini) viennent d'\''être ajoutées. Ouvrez l'\''application !"
+              }
+            }
+          }'
