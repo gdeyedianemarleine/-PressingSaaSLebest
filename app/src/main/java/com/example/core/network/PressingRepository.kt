@@ -650,12 +650,16 @@ class PressingRepository(
         expressExtraXof: Long,
         stainExtraXof: Long,
         proPriceXof: Long,
-        active: Boolean
+        active: Boolean,
+        imageKey: String = existing?.imageKey.orEmpty(),
+        customPhotoUri: String = existing?.customPhotoUri.orEmpty()
     ): Result<String> = runSafeWrite(OperationType.WRITE, "tenants/$tenantId/catalogItems") {
         val safeMembers = (memberUids + uid).distinct().take(25)
         val id = existing?.id?.takeIf { it.isNotBlank() }
             ?: "cat_${UUID.randomUUID().toString().replace("-", "").take(12)}"
         val ref = firestore.collection("tenants").document(tenantId).collection("catalogItems").document(id)
+        val cleanImageKey = imageKey.trim().take(80)
+        val cleanPhotoUri = customPhotoUri.trim().take(500)
         if (existing == null) {
             ref.set(
                 serverTimestampMap(
@@ -671,6 +675,8 @@ class PressingRepository(
                     "stainExtraXof" to stainExtraXof.coerceAtLeast(0L),
                     "proPriceXof" to proPriceXof.coerceAtLeast(0L),
                     "taxPercent" to 0.0,
+                    "imageKey" to cleanImageKey,
+                    "customPhotoUri" to cleanPhotoUri,
                     "active" to active,
                     "version" to 1L,
                     "memberUids" to safeMembers,
@@ -691,6 +697,8 @@ class PressingRepository(
                     "expressExtraXof" to expressExtraXof.coerceAtLeast(0L),
                     "stainExtraXof" to stainExtraXof.coerceAtLeast(0L),
                     "proPriceXof" to proPriceXof.coerceAtLeast(0L),
+                    "imageKey" to cleanImageKey,
+                    "customPhotoUri" to cleanPhotoUri,
                     "active" to active,
                     "version" to (existing.version + 1L),
                     "updatedAt" to FieldValue.serverTimestamp()

@@ -2,8 +2,10 @@ package com.example.feature.services
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.database.LaundryCloudSyncState
 import com.example.core.database.LaundryOrderEntity
 import com.example.core.database.LaundryOrderStatus
+import com.example.core.database.LaundryOrderSyncState
 import com.example.core.database.LaundryOrdersRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -107,7 +109,11 @@ data class OrdersUiState(
     val selectedServiceIds: Set<String> = emptySet(),
     val allOrders: List<LaundryOrderEntity> = emptyList(),
     val statusFilter: LaundryOrderStatus? = null,
-    val feedbackMessage: String? = null
+    val feedbackMessage: String? = null,
+    val isSignedIn: Boolean = false,
+    val userDisplayName: String = "",
+    val userEmail: String = "",
+    val cloudSyncState: LaundryCloudSyncState = LaundryCloudSyncState.LocalOnly
 ) {
     val selectedServices: List<LaundryServiceOption>
         get() = services.filter { it.id in selectedServiceIds }
@@ -128,6 +134,11 @@ data class OrdersUiState(
             st == LaundryOrderStatus.PENDING || st == LaundryOrderStatus.IN_PROGRESS || st == LaundryOrderStatus.READY
         }
 
+    val pendingSyncCount: Int
+        get() = allOrders.count {
+            LaundryOrderSyncState.fromRaw(it.syncState) != LaundryOrderSyncState.SYNCED
+        }
+
     val totalRevenueXof: Long
         get() = allOrders
             .filter { LaundryOrderStatus.fromRaw(it.status) != LaundryOrderStatus.CANCELLED }
@@ -136,30 +147,68 @@ data class OrdersUiState(
 
 class OrdersViewModel(
     private val repository: LaundryOrdersRepository,
+    private val currentUserId: String = "",
+    private val userDisplayName: String = "",
+    private val userEmail: String = "",
     private val services: List<LaundryServiceOption> = LaundryServicesCatalog.defaultServices
 ) : ViewModel() {
 
     private val selectedServiceIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val statusFilterFlow = MutableStateFlow<LaundryOrderStatus?>(null)
     private val feedbackFlow = MutableStateFlow<String?>(null)
+    private val cloudSyncStateFlow = MutableStateFlow<LaundryCloudSyncState>(
+        if (currentUserId.isNotBlank()) LaundryCloudSyncState.Syncing else LaundryCloudSyncState.LocalOnly
+    )
+
+    init {
+        if (currentUserId.isNotBlank()) {
+            startCloudSync()
+        }
+    }
+
+    private fun startCloudSync() {
+        viewModelScope.launch {
+            repository.pushPendingLocalOrders(currentUserId)
+        }
+        viewModelScope.launch {
+            repository.observeAndSyncFromCloud(currentUserId).collect { state ->
+                cloudSyncStateFlow.value = state
+            }
+        }
+    }
 
     val uiState: StateFlow<OrdersUiState> = combine(
-        repository.observeAllOrders(),
+        repository.observeOrdersForUser(currentUserId),
         selectedServiceIdsFlow,
         statusFilterFlow,
-        feedbackFlow
-    ) { orders, selectedIds, filter, feedback ->
+        feedbackFlow,
+        cloudSyncStateFlow
+    ) { orders, selectedIds, filter, feedback, syncState ->
         OrdersUiState(
             services = services,
             selectedServiceIds = selectedIds,
             allOrders = orders,
             statusFilter = filter,
-            feedbackMessage = feedback
+            feedbackMessage = feedback,
+            isSignedIn = currentUserId.isNotBlank(),
+            userDisplayName = userDisplayName,
+            userEmail = userEmail,
+            cloudSyncState = syncState
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = OrdersUiState(services = services)
+        initialValue = OrdersUiState(
+            services = services,
+            isSignedIn = currentUserId.isNotBlank(),
+            userDisplayName = userDisplayName,
+            userEmail = userEmail,
+            cloudSyncState = if (currentUserId.isNotBlank()) {
+                LaundryCloudSyncState.Syncing
+            } else {
+                LaundryCloudSyncState.LocalOnly
+            }
+        )
     )
 
     fun toggleServiceSelection(serviceId: String) {
@@ -174,6 +223,33 @@ class OrdersViewModel(
 
     fun setStatusFilter(status: LaundryOrderStatus?) {
         statusFilterFlow.value = status
+    }
+
+    fun syncNow() {
+        if (currentUserId.isBlank()) {
+            feedbackFlow.value = "Connectez-vous avec Google pour synchroniser dans le cloud."
+            return
+        }
+        viewModelScope.launch {
+            cloudSyncStateFlow.value = LaundryCloudSyncState.Syncing
+            val result = repository.pushPendingLocalOrders(currentUserId)
+            result.onSuccess { uploaded ->
+                cloudSyncStateFlow.value = LaundryCloudSyncState.Synced(
+                    syncedCount = uiState.value.allOrders.size,
+                    lastSyncedAtMs = System.currentTimeMillis()
+                )
+                feedbackFlow.value = if (uploaded > 0) {
+                    "$uploaded commande(s) synchronisée(s) dans le cloud."
+                } else {
+                    "Toutes les commandes sont déjà synchronisées."
+                }
+            }.onFailure { err ->
+                cloudSyncStateFlow.value = LaundryCloudSyncState.Error(
+                    err.localizedMessage ?: "Échec de la synchronisation cloud."
+                )
+                feedbackFlow.value = "Synchronisation reportée : vérifiez la connexion."
+            }
+        }
     }
 
     fun createOrder(
@@ -202,10 +278,15 @@ class OrdersViewModel(
                 serviceNames = chosenServices.map { it.name },
                 serviceIds = chosenServices.map { it.id },
                 priceXof = finalPrice,
-                notes = notes.trim()
+                notes = notes.trim(),
+                userId = currentUserId
             )
             selectedServiceIdsFlow.value = emptySet()
-            feedbackFlow.value = "Commande enregistrée pour $trimmedName."
+            feedbackFlow.value = if (currentUserId.isNotBlank()) {
+                "Commande enregistrée et synchronisée pour $trimmedName."
+            } else {
+                "Commande enregistrée localement pour $trimmedName."
+            }
         }
         return true
     }
@@ -217,14 +298,14 @@ class OrdersViewModel(
 
     fun updateOrderStatus(orderId: Long, status: LaundryOrderStatus) {
         viewModelScope.launch {
-            repository.updateOrderStatus(orderId, status)
+            repository.updateOrderStatus(orderId, status, userId = currentUserId)
             feedbackFlow.value = "Statut mis à jour : ${status.labelFr}."
         }
     }
 
     fun deleteOrder(orderId: Long) {
         viewModelScope.launch {
-            repository.deleteOrder(orderId)
+            repository.deleteOrder(orderId, userId = currentUserId)
             feedbackFlow.value = "Commande #$orderId supprimée."
         }
     }

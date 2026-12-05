@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.design.SectionHeader
 import com.example.core.design.StatusChip
+import com.example.core.design.pressBounce
 import com.example.core.model.formatXof
 import com.example.core.navigation.AppNavigator
 import com.example.core.navigation.PressingRoute
@@ -532,6 +533,7 @@ private fun E003FunctionTileCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier
             .defaultMinSize(minHeight = 128.dp)
+            .pressBounce()
             .testTag("e003_tile_${tile.key}")
     ) {
         Column(

@@ -142,6 +142,8 @@
         "stainExtraXof": { "type": "integer" },
         "proPriceXof": { "type": "integer" },
         "taxPercent": { "type": "number" },
+        "imageKey": { "type": "string" },
+        "customPhotoUri": { "type": "string" },
         "active": { "type": "boolean" },
         "version": { "type": "integer" },
         "memberUids": { "type": "array" },
@@ -599,6 +601,43 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "name", "monthlyPriceXof", "billingCycle", "maxAgencies", "maxStaff", "enabledFeatures", "customFeatures", "active", "createdAt", "updatedAt"]
+    },
+    "RoleAccessPolicy": {
+      "title": "RoleAccessPolicy",
+      "description": "Strict granular RBAC access policy per role managed exclusively by the platform Super-Admin.",
+      "type": "object",
+      "properties": {
+        "roleId": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "permissions": { "type": "array" },
+        "allowedModules": { "type": "array" },
+        "maxDiscountPercent": { "type": "integer" },
+        "strictDashboardIsolation": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roleId", "enabled", "permissions", "allowedModules", "maxDiscountPercent", "strictDashboardIsolation", "createdAt", "updatedAt"]
+    },
+    "UserLaundryOrder": {
+      "title": "UserLaundryOrder",
+      "description": "Cloud-synced laundry service order scoped to a Google-authenticated user for cross-device sync.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "customerAddress": { "type": "string" },
+        "servicesSummary": { "type": "string" },
+        "serviceIds": { "type": "array" },
+        "status": { "type": "string", "enum": ["PENDING", "IN_PROGRESS", "READY", "DELIVERED", "CANCELLED"] },
+        "priceXof": { "type": "integer" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerName", "servicesSummary", "serviceIds", "status", "priceXof", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -610,9 +649,17 @@
       "schema": { "$ref": "#/entities/TenantLink" },
       "description": "Tenants accessible to this user."
     },
+    "/users/{userId}/laundryOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/UserLaundryOrder" },
+      "description": "User-scoped laundry service orders synchronized across devices."
+    },
     "/saasPlans/{planId}": {
       "schema": { "$ref": "#/entities/SaasSubscriptionPlan" },
       "description": "Global SaaS subscription plans (5 000 / 8 000 FCFA) writable only by the platform Super-Admin."
+    },
+    "/saasRolePolicies/{roleId}": {
+      "schema": { "$ref": "#/entities/RoleAccessPolicy" },
+      "description": "Strict granular role permissions and module access policies managed exclusively by the Super-Admin."
     },
     "/tenants/{tenantId}": {
       "schema": { "$ref": "#/entities/Tenant" },

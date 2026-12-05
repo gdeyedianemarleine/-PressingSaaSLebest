@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.LocalLaundryService
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.Store
@@ -79,9 +80,11 @@ import com.example.core.design.KpiCard
 import com.example.core.design.SectionHeader
 import com.example.core.design.StatusChip
 import com.example.core.model.FeatureModule
+import com.example.core.model.RoleAccessPolicy
 import com.example.core.model.SaasPlanDefaults
 import com.example.core.model.SaasSubscriptionPlan
 import com.example.core.model.Tenant
+import com.example.core.model.UserRole
 import com.example.core.model.formatXof
 import com.example.core.navigation.ScreenId
 import com.example.core.security.RbacGuard
@@ -96,6 +99,7 @@ import com.example.ui.theme.WarningAmber
 
 enum class SuperAdminSection(val labelFr: String) {
     PLANS_FEATURES("Abonnements & Fonctions"),
+    ROLES_RBAC("Rôles & Droits"),
     TENANTS("Pressings SaaS"),
     OPERATIONS("Gestion complète")
 }
@@ -110,7 +114,10 @@ fun SuperAdminSaasDashboardScreen(
     onApplyPlanToTenants: (SaasSubscriptionPlan) -> Unit,
     onUpdateTenantSubscription: (tenantId: String, planCode: String, status: String, enabledModules: List<String>) -> Unit,
     onSwitchTenant: (String) -> Unit,
-    onOpenScreen: (ScreenId) -> Unit
+    onOpenScreen: (ScreenId) -> Unit,
+    onSaveRolePolicy: (RoleAccessPolicy) -> Unit = {},
+    onResetRolePolicy: (UserRole) -> Unit = {},
+    onPreviewRoleDashboard: (UserRole) -> Unit = {}
 ) {
     val plans = remember(state.saasAdmin.plans) {
         state.saasAdmin.plans.ifEmpty { SaasPlanDefaults.defaultPlans() }.sortedBy { it.monthlyPriceXof }
@@ -131,6 +138,10 @@ fun SuperAdminSaasDashboardScreen(
 
     var activeSection by rememberSaveable { mutableStateOf(SuperAdminSection.PLANS_FEATURES) }
     var selectedPlanId by rememberSaveable { mutableStateOf(plans.firstOrNull()?.id ?: SaasPlanDefaults.PLAN_5000_ID) }
+    var selectedRbacRoleName by rememberSaveable { mutableStateOf(UserRole.OWNER.name) }
+    val selectedRbacRole = UserRole.fromRaw(selectedRbacRoleName).let {
+        if (it == UserRole.SUPER_ADMIN) UserRole.OWNER else it
+    }
     val selectedPlan = plans.firstOrNull { it.id == selectedPlanId } ?: plans.first()
 
     var showAddFeatureDialog by remember { mutableStateOf(false) }
@@ -212,15 +223,33 @@ fun SuperAdminSaasDashboardScreen(
                                         modifier = Modifier.testTag("superadmin_mrr_value")
                                     )
                                 }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 Button(
-                                    onClick = { onOpenScreen(ScreenId.E046) },
+                                    onClick = { onOpenScreen(ScreenId.E054) },
                                     modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("superadmin_counter_cta")
+                                ) {
+                                    Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Comptoir", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedButton(
+                                    onClick = { onOpenScreen(ScreenId.E046) },
+                                    border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.7f)),
+                                    modifier = Modifier
+                                        .weight(1f)
                                         .defaultMinSize(minHeight = 48.dp)
                                         .testTag("superadmin_garments_cta")
                                 ) {
-                                    Icon(Icons.Filled.Sell, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.Sell, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Vêtements & Prix")
+                                    Text("Vêtements & Prix", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -470,6 +499,17 @@ fun SuperAdminSaasDashboardScreen(
                             }
                         )
                     }
+                }
+
+                SuperAdminSection.ROLES_RBAC -> {
+                    superAdminRoleMatrixItems(
+                        rolePolicies = state.saasAdmin.rolePolicies,
+                        selectedRole = selectedRbacRole,
+                        onSelectRole = { selectedRbacRoleName = it.name },
+                        onSaveRolePolicy = onSaveRolePolicy,
+                        onResetRolePolicy = onResetRolePolicy,
+                        onPreviewRoleDashboard = onPreviewRoleDashboard
+                    )
                 }
 
                 SuperAdminSection.TENANTS -> {

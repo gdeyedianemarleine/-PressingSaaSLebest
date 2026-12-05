@@ -29,6 +29,7 @@ import com.example.core.model.OrderLine
 import com.example.core.model.Payment
 import com.example.core.model.PrintJob
 import com.example.core.model.PurchaseOrder
+import com.example.core.model.RoleAccessPolicy
 import com.example.core.model.SaasPlanDefaults
 import com.example.core.model.SaasSubscriptionPlan
 import com.example.core.model.StockItem
@@ -38,6 +39,8 @@ import com.example.core.model.Tenant
 import com.example.core.model.TenantLink
 import com.example.core.model.UserProfile
 import com.example.core.model.UserRole
+import com.example.core.navigation.PressingRoutes
+import com.example.core.navigation.ScreenId
 import com.example.core.network.AiAssistantRepository
 import com.example.core.network.ExtendedOperationsRepository
 import com.example.core.network.GarmentAiSuggestion
@@ -108,7 +111,8 @@ data class OperationsBundle(
 
 data class SaasAdminBundle(
     val plans: List<SaasSubscriptionPlan> = SaasPlanDefaults.defaultPlans(),
-    val allTenants: List<Tenant> = emptyList()
+    val allTenants: List<Tenant> = emptyList(),
+    val rolePolicies: Map<UserRole, RoleAccessPolicy> = RbacGuard.defaultPolicies()
 )
 
 data class PressingAppUiState(
@@ -145,10 +149,44 @@ data class PressingAppUiState(
     val memberUids: List<String>
         get() = (core.tenant?.memberUids ?: listOf(uid)).ifEmpty { listOf(uid) }
 
-    fun can(permission: AppPermission): Boolean = RbacGuard.hasPermission(currentRole, permission)
+    val activeRolePolicy: RoleAccessPolicy
+        get() = RbacGuard.resolvePolicy(currentRole, saasAdmin.rolePolicies)
+
+    val maxDiscountPercent: Int
+        get() = RbacGuard.maxDiscountPercent(currentRole, saasAdmin.rolePolicies)
+
+    val effectiveTenantModules: List<String>
+        get() {
+            if (currentRole == UserRole.SUPER_ADMIN || isPlatformSuperAdmin) return emptyList()
+            val tenant = core.tenant ?: return emptyList()
+            val plan = saasAdmin.plans.firstOrNull {
+                it.code.equals(tenant.subscriptionPlan, ignoreCase = true) ||
+                    it.id.equals(tenant.subscriptionPlan, ignoreCase = true)
+            }
+            val tenantMods = tenant.enabledModules
+            val planMods = plan?.enabledFeatures.orEmpty()
+            return when {
+                tenantMods.isNotEmpty() && planMods.isNotEmpty() -> tenantMods.filter { it in planMods }
+                tenantMods.isNotEmpty() -> tenantMods
+                planMods.isNotEmpty() -> planMods
+                else -> emptyList()
+            }
+        }
+
+    fun can(permission: AppPermission): Boolean =
+        RbacGuard.hasPermission(currentRole, permission, saasAdmin.rolePolicies)
+
+    fun canAccessScreen(screenId: ScreenId): Boolean =
+        PressingRoutes.isAuthorizedForScreen(
+            role = currentRole,
+            screenId = screenId,
+            rolePolicies = saasAdmin.rolePolicies,
+            enabledTenantModules = effectiveTenantModules
+        )
 
     fun isModuleEnabled(moduleCode: String): Boolean {
         if (currentRole == UserRole.SUPER_ADMIN || isPlatformSuperAdmin) return true
+        if (!RbacGuard.hasModuleAccess(currentRole, moduleCode, saasAdmin.rolePolicies)) return false
         val tenant = core.tenant ?: return true
         val tenantModules = tenant.enabledModules
         if (tenantModules.isNotEmpty() && moduleCode !in tenantModules) return false
@@ -209,6 +247,7 @@ class PressingViewModel(
             pressingRepo.ensureUserProfile(uid, userDisplayName, userEmail)
             if (isDefaultSuperAdmin) {
                 saasRepo.seedDefaultPlansIfMissing(uid)
+                saasRepo.seedDefaultRolePoliciesIfMissing(uid)
             }
         }
     }
@@ -216,19 +255,23 @@ class PressingViewModel(
     private val profileFlow = pressingRepo.observeUserProfile(uid)
     private val linksFlow = pressingRepo.observeTenantLinks(uid)
     private val saasPlansFlow = saasRepo.observeSaasPlans()
+    private val rolePoliciesFlow = saasRepo.observeRolePolicies()
     private val superAdminTenantsFlow: Flow<RepoResource<List<Tenant>>> =
         if (isDefaultSuperAdmin) saasRepo.observeAllTenantsForSuperAdmin()
         else flowOf(RepoResource.Success(emptyList()))
 
     private val saasAdminBundleFlow: Flow<SaasAdminBundle> = combine(
         saasPlansFlow,
-        superAdminTenantsFlow
-    ) { plansRes, tenantsRes ->
+        superAdminTenantsFlow,
+        rolePoliciesFlow
+    ) { plansRes, tenantsRes, policiesRes ->
         val remotePlans = (plansRes as? RepoResource.Success)?.data.orEmpty()
         val effectivePlans = if (remotePlans.isNotEmpty()) remotePlans else SaasPlanDefaults.defaultPlans()
+        val effectivePolicies = (policiesRes as? RepoResource.Success)?.data ?: RbacGuard.defaultPolicies()
         SaasAdminBundle(
             plans = effectivePlans,
-            allTenants = (tenantsRes as? RepoResource.Success)?.data.orEmpty()
+            allTenants = (tenantsRes as? RepoResource.Success)?.data.orEmpty(),
+            rolePolicies = effectivePolicies
         )
     }
 
@@ -510,6 +553,34 @@ class PressingViewModel(
         }
     }
 
+    internal fun requirePermission(permission: AppPermission): Boolean {
+        val st = uiState.value
+        if (st.can(permission)) return true
+        _feedbackMessage.value = "Action bloquée : permission « ${permission.labelFr} » non autorisée pour ${st.currentRole.labelFr}"
+        return false
+    }
+
+    internal fun requireDiscountWithinLimit(subtotalXof: Long, discountXof: Long): Boolean {
+        if (discountXof <= 0L) return true
+        val st = uiState.value
+        val maxPct = st.maxDiscountPercent
+        val maxAllowed = (subtotalXof.coerceAtLeast(0L) * maxPct) / 100L
+        if (discountXof > maxAllowed) {
+            _feedbackMessage.value = "Remise refusée : plafond Super-Admin pour ${st.currentRole.shortLabelFr} limité à $maxPct% ($maxAllowed FCFA max)."
+            return false
+        }
+        return true
+    }
+
+    internal fun launchProtectedWrite(
+        requiredPermission: AppPermission,
+        successMsg: String? = null,
+        block: suspend (PressingAppUiState) -> Result<*>
+    ) {
+        if (!requirePermission(requiredPermission)) return
+        launchWrite(successMsg, block)
+    }
+
     internal fun launchWrite(successMsg: String? = null, block: suspend (PressingAppUiState) -> Result<*>) {
         viewModelScope.launch {
             _busy.value = true
@@ -525,6 +596,10 @@ class PressingViewModel(
     }
 
     fun analyzeGarmentPhotoWithAi(bitmap: Bitmap, hint: String) {
+        if (!requirePermission(AppPermission.USE_AI_ASSISTANT)) {
+            _aiState.value = AiUiState.Error("Accès IA désactivé pour votre rôle par le Super-Admin.")
+            return
+        }
         viewModelScope.launch {
             _aiState.value = AiUiState.Loading
             val st = uiState.value
@@ -548,6 +623,10 @@ class PressingViewModel(
     }
 
     fun askAiAssistant(prompt: String, featureCode: String = "F290") {
+        if (!requirePermission(AppPermission.USE_AI_ASSISTANT)) {
+            _aiState.value = AiUiState.Error("Accès IA désactivé pour votre rôle par le Super-Admin.")
+            return
+        }
         viewModelScope.launch {
             _aiState.value = AiUiState.Loading
             val st = uiState.value
@@ -590,6 +669,10 @@ class PressingViewModel(
         onDetected: (code: String, note: String) -> Unit,
         onError: (String) -> Unit
     ) {
+        if (!requirePermission(AppPermission.USE_AI_ASSISTANT)) {
+            onError("Accès IA désactivé pour votre rôle par le Super-Admin.")
+            return
+        }
         viewModelScope.launch {
             _busy.value = true
             val result = aiRepo.extractCodeFromLabelImage(bitmap)

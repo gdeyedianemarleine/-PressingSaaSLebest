@@ -146,6 +146,8 @@ data class CatalogItem(
     val stainExtraXof: Long = 200L,
     val proPriceXof: Long = 0L,
     val taxPercent: Double = 0.0,
+    val imageKey: String = "",
+    val customPhotoUri: String = "",
     val active: Boolean = true,
     val version: Long = 1L,
     val memberUids: List<String> = emptyList(),
@@ -580,6 +582,30 @@ data class SaasSubscriptionPlan(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class RoleAccessPolicy(
+    @DocumentId val id: String = "",
+    val roleId: String = UserRole.RECEPTIONIST.name,
+    val enabled: Boolean = true,
+    val permissions: List<String> = emptyList(),
+    val allowedModules: List<String> = emptyList(),
+    val maxDiscountPercent: Long = 0L,
+    val strictDashboardIsolation: Boolean = true,
+    val notes: String = "",
+    val updatedBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun resolvedRole(): UserRole = UserRole.fromRaw(roleId.ifBlank { id })
+
+    fun resolvedPermissions(): Set<AppPermission> =
+        permissions.mapNotNull { AppPermission.fromRaw(it) }.toSet()
+
+    fun resolvedModules(): Set<String> =
+        allowedModules.map { it.trim().uppercase() }.filter { it.isNotBlank() }.toSet()
+}
 
 object SaasPlanDefaults {
     const val PLAN_5000_ID = "plan_5000"

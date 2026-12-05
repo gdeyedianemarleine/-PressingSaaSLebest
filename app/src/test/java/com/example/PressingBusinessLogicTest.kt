@@ -3,6 +3,8 @@ package com.example
 import com.example.core.accounting.JournalLineInput
 import com.example.core.accounting.SyscohadaEngine
 import com.example.core.design.CatalogVisuals
+import com.example.core.design.GarmentGalleryCategory
+import com.example.core.design.GarmentGalleryRegistry
 import com.example.core.model.Account
 import com.example.core.model.AppPermission
 import com.example.core.model.FeatureModule
@@ -11,6 +13,7 @@ import com.example.core.model.JournalEntry
 import com.example.core.model.Membership
 import com.example.core.model.Order
 import com.example.core.model.OrderStatus
+import com.example.core.model.RoleAccessPolicy
 import com.example.core.model.Tenant
 import com.example.core.model.UserRole
 import com.example.core.navigation.PressingRoutes
@@ -224,4 +227,87 @@ class PressingBusinessLogicTest {
         // Distinct categories map to multiple distinct studio photos
         assertTrue(mapped.distinct().size >= 5)
     }
+
+    @Test
+    fun `super-admin role policies strictly override permissions, modules, discounts, suspension, and dashboard isolation`() {
+        val defaultRec = RbacGuard.defaultPolicyFor(UserRole.RECEPTIONIST)
+        val restrictedRec = defaultRec.copy(
+            permissions = defaultRec.permissions.filterNot { it == AppPermission.CREATE_ORDER.name },
+            allowedModules = defaultRec.allowedModules.filterNot { it == FeatureModule.M10.code },
+            maxDiscountPercent = 3L,
+            strictDashboardIsolation = true
+        )
+        val customPolicies = mapOf(UserRole.RECEPTIONIST to restrictedRec)
+
+        // Revoked permission & module are strictly blocked
+        assertFalse(RbacGuard.hasPermission(UserRole.RECEPTIONIST, AppPermission.CREATE_ORDER, customPolicies))
+        assertTrue(RbacGuard.hasPermission(UserRole.RECEPTIONIST, AppPermission.MANAGE_CUSTOMERS, customPolicies))
+        assertFalse(RbacGuard.hasModuleAccess(UserRole.RECEPTIONIST, FeatureModule.M10.code, customPolicies))
+        assertEquals(3, RbacGuard.maxDiscountPercent(UserRole.RECEPTIONIST, customPolicies))
+
+        // Screen route gate honors revoked permission & strict dashboard isolation
+        assertFalse(PressingRoutes.isAuthorizedForScreen(UserRole.RECEPTIONIST, ScreenId.E055, customPolicies))
+        assertTrue(PressingRoutes.isAuthorizedForScreen(UserRole.RECEPTIONIST, ScreenId.E027, customPolicies))
+        assertFalse(PressingRoutes.isAuthorizedForScreen(UserRole.RECEPTIONIST, ScreenId.E025, customPolicies))
+        assertFalse(PressingRoutes.isAuthorizedForScreen(UserRole.RECEPTIONIST, ScreenId.E030, customPolicies))
+        assertFalse(PressingRoutes.isAuthorizedForScreen(UserRole.RECEPTIONIST, ScreenId.E035, customPolicies))
+
+        // Suspending a role revokes all permissions and blocks operational screens
+        val suspendedPolicies = mapOf(UserRole.RECEPTIONIST to defaultRec.copy(enabled = false))
+        assertFalse(RbacGuard.isRoleEnabled(UserRole.RECEPTIONIST, suspendedPolicies))
+        assertFalse(RbacGuard.hasPermission(UserRole.RECEPTIONIST, AppPermission.MANAGE_CUSTOMERS, suspendedPolicies))
+        assertFalse(PressingRoutes.isAuthorizedForScreen(UserRole.RECEPTIONIST, ScreenId.E027, suspendedPolicies))
+
+        // SUPER_ADMIN remains immutable even if a restrictive policy were passed
+        val attemptedSuperRestriction = mapOf(
+            UserRole.SUPER_ADMIN to RoleAccessPolicy(
+                roleId = UserRole.SUPER_ADMIN.name,
+                enabled = false,
+                permissions = emptyList(),
+                allowedModules = emptyList(),
+                maxDiscountPercent = 0L
+            )
+        )
+        assertTrue(RbacGuard.isRoleEnabled(UserRole.SUPER_ADMIN, attemptedSuperRestriction))
+        assertTrue(RbacGuard.hasPermission(UserRole.SUPER_ADMIN, AppPermission.MANAGE_SUPER_ADMIN, attemptedSuperRestriction))
+        assertTrue(PressingRoutes.isAuthorizedForScreen(UserRole.SUPER_ADMIN, ScreenId.E035, attemptedSuperRestriction))
+
+        // Non-Super-Admin roles can never assign SUPER_ADMIN; only SUPER_ADMIN can
+        assertFalse(UserRole.SUPER_ADMIN in RbacGuard.assignableRolesFor(UserRole.OWNER))
+        assertFalse(UserRole.SUPER_ADMIN in RbacGuard.assignableRolesFor(UserRole.ADMIN))
+        assertFalse(UserRole.OWNER in RbacGuard.assignableRolesFor(UserRole.ADMIN))
+        assertTrue(UserRole.SUPER_ADMIN in RbacGuard.assignableRolesFor(UserRole.SUPER_ADMIN))
+        assertFalse(RbacGuard.hasPermission(UserRole.OWNER, AppPermission.MANAGE_SUPER_ADMIN, customPolicies))
+    }
+
+    @Test
+    fun `built-in garment gallery provides 216 unique models across 12 categories with search and smart match`() {
+        assertTrue(GarmentGalleryRegistry.allAssets.size >= 200)
+        assertEquals(216, GarmentGalleryRegistry.allAssets.size)
+        assertEquals(12, GarmentGalleryCategory.entries.size)
+        assertEquals(216, GarmentGalleryRegistry.allAssets.map { it.id }.distinct().size)
+
+        // Every category has 18 distinct garment models
+        GarmentGalleryCategory.entries.forEach { cat ->
+            val inCat = GarmentGalleryRegistry.byCategory(cat)
+            assertEquals("Category ${cat.labelFr} should have 18 items", 18, inCat.size)
+            assertTrue(inCat.all { it.suggestedWashPriceXof > 0L && it.labelFr.isNotBlank() })
+        }
+
+        // Lookup by ID and keyword search
+        val boubou = GarmentGalleryRegistry.byId("trad_boubou_blanc_or")
+        assertTrue(boubou != null && boubou.category == GarmentGalleryCategory.TRADITIONNEL)
+
+        val boubouMatches = GarmentGalleryRegistry.search("boubou")
+        assertTrue(boubouMatches.any { it.id == "trad_boubou_blanc_or" })
+
+        val couetteMatches = GarmentGalleryRegistry.search("couette", GarmentGalleryCategory.MAISON)
+        assertTrue(couetteMatches.isNotEmpty())
+
+        // Smart match resolves natural French garment names into matching gallery models
+        assertEquals(GarmentGalleryCategory.TRADITIONNEL, GarmentGalleryRegistry.smartMatch("Boubou brodé", "Traditionnel").category)
+        assertEquals(GarmentGalleryCategory.COSTUMES, GarmentGalleryRegistry.smartMatch("Costume 3 pièces", "Costumes").category)
+    }
 }
+
+

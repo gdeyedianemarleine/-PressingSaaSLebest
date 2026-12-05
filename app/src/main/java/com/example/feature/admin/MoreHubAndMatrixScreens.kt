@@ -85,24 +85,43 @@ fun MoreHubScreen(
     onSignOut: () -> Unit
 ) {
     val isSuperAdmin = state.currentRole == UserRole.SUPER_ADMIN || state.isPlatformSuperAdmin
+    val roleEnabled = state.activeRolePolicy.enabled
+    val canLaundryServices = isSuperAdmin || (
+        roleEnabled && (
+            state.currentRole == UserRole.CLIENT ||
+                state.can(AppPermission.CREATE_ORDER)
+            ) && state.isModuleEnabled(FeatureModule.M05.code)
+        )
+    val canQuickDash = isSuperAdmin || (
+        roleEnabled &&
+            state.currentRole in setOf(UserRole.OWNER, UserRole.ADMIN, UserRole.AGENCY_MANAGER, UserRole.RECEPTIONIST) &&
+            state.canAccessScreen(ScreenId.E003)
+        )
     val menuItems = listOf(
-        MoreMenuItem("super_admin_saas", "Console Super-Admin SaaS", "Abonnements 5 000 / 8 000 FCFA, modules & pressings", Icons.Filled.AdminPanelSettings, PressingRoute.Screen(ScreenId.E035), isSuperAdmin),
-        MoreMenuItem("laundry_services", "Services & Commandes", "Grille lavage, nettoyage à sec, repassage & suivi Room", Icons.Filled.LocalLaundryService, PressingRoute.LaundryServices, true),
-        MoreMenuItem("dashboard_e003", "Tableau de bord rapide", "Nouvelle commande, stocks, atelier & accès directs", Icons.Filled.Dashboard, PressingRoute.Screen(ScreenId.E003), true),
-        MoreMenuItem("catalog", "Vêtements & Tarifs", "Ajouter, modifier vêtements, catégories et prix FCFA", Icons.Filled.PriceCheck, PressingRoute.Screen(ScreenId.E046), PressingRoutes.isAuthorizedForScreen(state.currentRole, ScreenId.E046) && state.isModuleEnabled(FeatureModule.M04.code)),
-        MoreMenuItem("customers", "Clients & CRM", "Fiches clients, doublons, soldes et fidélité", Icons.Filled.People, PressingRoute.Screen(ScreenId.E036), PressingRoutes.isAuthorizedForScreen(state.currentRole, ScreenId.E036) && state.isModuleEnabled(FeatureModule.M03.code)),
-        MoreMenuItem("cash", "Caisse & Paiements", "Sessions, encaissements, Mobile Money et clôture", Icons.Filled.Payments, PressingRoute.Screen(ScreenId.E103), PressingRoutes.isAuthorizedForScreen(state.currentRole, ScreenId.E103) && state.isModuleEnabled(FeatureModule.M10.code)),
-        MoreMenuItem("accounting", "Comptabilité SYSCOHADA", "Journaux, balance, immobilisations, TVA et clôture", Icons.Filled.AccountBalance, PressingRoute.Screen(ScreenId.E113), (state.can(AppPermission.VIEW_ACCOUNTING) || state.can(AppPermission.MANAGE_TENANT_SETTINGS)) && state.isModuleEnabled(FeatureModule.M11.code)),
-        MoreMenuItem("printers", "Impression & Documents", "Tickets 58/80mm, étiquettes et file d'impression", Icons.Filled.Print, PressingRoute.Screen(ScreenId.E072), PressingRoutes.isAuthorizedForScreen(state.currentRole, ScreenId.E072) && state.isModuleEnabled(FeatureModule.M07.code)),
-        MoreMenuItem("deliveries", "Retrait & Livraison", "Comptoir, retrait partiel, tournées et preuves", Icons.Filled.LocalShipping, PressingRoute.Screen(ScreenId.E098), PressingRoutes.isAuthorizedForScreen(state.currentRole, ScreenId.E098) && state.isModuleEnabled(FeatureModule.M09.code)),
-        MoreMenuItem("inventory", "Stocks & Achats", "Consommables, inventaire et fournisseurs", Icons.Filled.Inventory, PressingRoute.Screen(ScreenId.E125), (state.can(AppPermission.MANAGE_STOCK) || state.can(AppPermission.MANAGE_TENANT_SETTINGS)) && state.isModuleEnabled(FeatureModule.M12.code)),
-        MoreMenuItem("staff_machines", "Personnel & Équipements", "Pointage, planning et maintenance machines", Icons.Filled.Badge, PressingRoute.Screen(ScreenId.E133), PressingRoutes.isAuthorizedForScreen(state.currentRole, ScreenId.E133) && state.isModuleEnabled(FeatureModule.M13.code)),
-        MoreMenuItem("reports", "Rapports & Analyses", "Ventes, production, rentabilité et exports CSV", Icons.Filled.Assessment, PressingRoute.Screen(ScreenId.E140), PressingRoutes.isAuthorizedForScreen(state.currentRole, ScreenId.E140) && state.isModuleEnabled(FeatureModule.M14.code)),
-        MoreMenuItem("notifications_portal", "Notifications & Portail", "SMS, WhatsApp, modèles et suivi client", Icons.Filled.Notifications, PressingRoute.Screen(if (state.currentRole.name == "CLIENT") ScreenId.E149 else ScreenId.E145), state.isModuleEnabled(FeatureModule.M15.code)),
-        MoreMenuItem("ai_assistant", "Assistant IA", "Analyse, vision, détection d'anomalies et prévisions", Icons.Filled.AutoAwesome, PressingRoute.Screen(ScreenId.E153), PressingRoutes.isAuthorizedForScreen(state.currentRole, ScreenId.E153) && state.isModuleEnabled(FeatureModule.M16.code)),
-        MoreMenuItem("company_settings", "Entreprise & Agences", "Identité commerciale, agences et paramètres", Icons.Filled.Business, PressingRoute.Screen(ScreenId.E016), PressingRoutes.isAuthorizedForScreen(state.currentRole, ScreenId.E016)),
-        MoreMenuItem("security_admin", "Sécurité & Accès", "Collaborateurs, verrouillage PIN et sessions", Icons.Filled.Security, PressingRoute.Screen(ScreenId.E012), PressingRoutes.isAuthorizedForScreen(state.currentRole, ScreenId.E012)),
-        MoreMenuItem("technical_admin", "Synchronisation & Paramètres", "Hors connexion, sauvegardes, confidentialité et aide", Icons.Filled.SettingsApplications, PressingRoute.Screen(ScreenId.E164), true)
+        MoreMenuItem("super_admin_saas", "Console Super-Admin SaaS", "Abonnements, pressings & gestion RBAC stricte", Icons.Filled.AdminPanelSettings, PressingRoute.Screen(ScreenId.E035), isSuperAdmin),
+        MoreMenuItem("laundry_services", "Services & Commandes", "Grille lavage, nettoyage à sec, repassage & sync cloud", Icons.Filled.LocalLaundryService, PressingRoute.LaundryServices, canLaundryServices),
+        MoreMenuItem("dashboard_e003", "Tableau de bord rapide", "Nouvelle commande, stocks, atelier & accès directs", Icons.Filled.Dashboard, PressingRoute.Screen(ScreenId.E003), canQuickDash),
+        MoreMenuItem("catalog", "Vêtements & Tarifs", "Ajouter, modifier vêtements, catégories et prix FCFA", Icons.Filled.PriceCheck, PressingRoute.Screen(ScreenId.E046), state.canAccessScreen(ScreenId.E046) && state.isModuleEnabled(FeatureModule.M04.code)),
+        MoreMenuItem("customers", "Clients & CRM", "Fiches clients, doublons, soldes et fidélité", Icons.Filled.People, PressingRoute.Screen(ScreenId.E036), state.canAccessScreen(ScreenId.E036) && state.isModuleEnabled(FeatureModule.M03.code)),
+        MoreMenuItem("cash", "Caisse & Paiements", "Sessions, encaissements, Mobile Money et clôture", Icons.Filled.Payments, PressingRoute.Screen(ScreenId.E103), state.canAccessScreen(ScreenId.E103) && state.isModuleEnabled(FeatureModule.M10.code)),
+        MoreMenuItem("accounting", "Comptabilité SYSCOHADA", "Journaux, balance, immobilisations, TVA et clôture", Icons.Filled.AccountBalance, PressingRoute.Screen(ScreenId.E113), state.canAccessScreen(ScreenId.E113) && state.isModuleEnabled(FeatureModule.M11.code)),
+        MoreMenuItem("printers", "Impression & Documents", "Tickets 58/80mm, étiquettes et file d'impression", Icons.Filled.Print, PressingRoute.Screen(ScreenId.E072), state.canAccessScreen(ScreenId.E072) && state.isModuleEnabled(FeatureModule.M07.code)),
+        MoreMenuItem("deliveries", "Retrait & Livraison", "Comptoir, retrait partiel, tournées et preuves", Icons.Filled.LocalShipping, PressingRoute.Screen(ScreenId.E098), state.canAccessScreen(ScreenId.E098) && state.isModuleEnabled(FeatureModule.M09.code)),
+        MoreMenuItem("inventory", "Stocks & Achats", "Consommables, inventaire et fournisseurs", Icons.Filled.Inventory, PressingRoute.Screen(ScreenId.E125), state.canAccessScreen(ScreenId.E125) && state.isModuleEnabled(FeatureModule.M12.code)),
+        MoreMenuItem("staff_machines", "Personnel & Équipements", "Pointage, planning et maintenance machines", Icons.Filled.Badge, PressingRoute.Screen(ScreenId.E133), state.canAccessScreen(ScreenId.E133) && state.isModuleEnabled(FeatureModule.M13.code)),
+        MoreMenuItem("reports", "Rapports & Analyses", "Ventes, production, rentabilité et exports CSV", Icons.Filled.Assessment, PressingRoute.Screen(ScreenId.E140), state.canAccessScreen(ScreenId.E140) && state.isModuleEnabled(FeatureModule.M14.code)),
+        MoreMenuItem(
+            "notifications_portal",
+            "Notifications & Portail",
+            "SMS, WhatsApp, modèles et suivi client",
+            Icons.Filled.Notifications,
+            PressingRoute.Screen(if (state.currentRole == UserRole.CLIENT) ScreenId.E149 else ScreenId.E145),
+            state.canAccessScreen(if (state.currentRole == UserRole.CLIENT) ScreenId.E149 else ScreenId.E145) && state.isModuleEnabled(FeatureModule.M15.code)
+        ),
+        MoreMenuItem("ai_assistant", "Assistant IA", "Analyse, vision, détection d'anomalies et prévisions", Icons.Filled.AutoAwesome, PressingRoute.Screen(ScreenId.E153), state.canAccessScreen(ScreenId.E153) && state.isModuleEnabled(FeatureModule.M16.code)),
+        MoreMenuItem("company_settings", "Entreprise & Agences", "Identité commerciale, agences et paramètres", Icons.Filled.Business, PressingRoute.Screen(ScreenId.E016), state.canAccessScreen(ScreenId.E016)),
+        MoreMenuItem("security_admin", "Sécurité & Accès", "Collaborateurs, verrouillage PIN et sessions", Icons.Filled.Security, PressingRoute.Screen(ScreenId.E012), state.canAccessScreen(ScreenId.E012)),
+        MoreMenuItem("technical_admin", "Synchronisation & Paramètres", "Hors connexion, sauvegardes, confidentialité et aide", Icons.Filled.SettingsApplications, PressingRoute.Screen(ScreenId.E164), state.canAccessScreen(ScreenId.E164))
     ).filter { it.visible }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -155,6 +174,30 @@ fun MoreHubScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = if (isSuperAdmin) {
+                                        "Super-Admin : accès complet et gouvernance RBAC stricte"
+                                    } else {
+                                        "Droits Super-Admin : ${state.activeRolePolicy.resolvedPermissions().size} permissions • ${state.activeRolePolicy.resolvedModules().size} modules • Remise max ${state.maxDiscountPercent}%"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }

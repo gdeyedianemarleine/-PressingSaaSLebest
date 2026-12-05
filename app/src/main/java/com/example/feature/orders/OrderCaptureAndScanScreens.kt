@@ -72,6 +72,12 @@ import com.example.ui.PressingViewModel
 import com.example.ui.markLocalPhotoSynced
 import com.example.ui.saveCustomer
 import com.example.ui.saveLocalPhoto
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.IconButton
+import com.example.core.model.CatalogItem
+import com.example.feature.catalog.GarmentPriceEditorDialog
+import com.example.ui.saveCatalogItem
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TurquoiseTealAccessible
@@ -95,7 +101,7 @@ fun Group06OrdersRouter(
             onBack = { navigator.back() },
             onOrderCreated = { id -> navigator.openScreen(ScreenId.E064, id) }
         )
-        ScreenId.E055 -> OrderArticleSelectionScreen(state, navigator)
+        ScreenId.E055 -> OrderArticleSelectionScreen(state, viewModel, navigator)
         ScreenId.E056 -> OrderArticleConfigScreen(entityId, state, navigator)
         ScreenId.E057 -> LaundryWeighingScreen(navigator)
         ScreenId.E058 -> PhotoCaptureStationScreen(entityId, state, viewModel, navigator)
@@ -246,9 +252,16 @@ private fun OrderCustomerPickerScreen(
 }
 
 @Composable
-private fun OrderArticleSelectionScreen(state: PressingAppUiState, navigator: AppNavigator) {
+private fun OrderArticleSelectionScreen(
+    state: PressingAppUiState,
+    viewModel: PressingViewModel,
+    navigator: AppNavigator
+) {
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var showCreateGarment by remember { mutableStateOf(false) }
+    var editingGarment by remember { mutableStateOf<CatalogItem?>(null) }
+    val canManageCatalog = state.can(AppPermission.MANAGE_CATALOG)
     val categories = state.core.catalogItems.map { it.category }.distinct().sorted()
     val items = state.core.catalogItems.filter {
         (selectedCategory == null || it.category == selectedCategory) &&
@@ -261,7 +274,16 @@ private fun OrderArticleSelectionScreen(state: PressingAppUiState, navigator: Ap
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            SectionHeader("Sélection d'articles", "Catalogue actif • ${items.size} référence(s)")
+            SectionHeader(
+                title = "Sélection d'articles",
+                subtitle = "Catalogue actif • ${items.size} référence(s)",
+                actionText = if (canManageCatalog) "+ Vêtement" else null,
+                onAction = if (canManageCatalog) {
+                    { showCreateGarment = true }
+                } else {
+                    null
+                }
+            )
             PressingTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -293,15 +315,58 @@ private fun OrderArticleSelectionScreen(state: PressingAppUiState, navigator: Ap
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    GarmentCatalogThumbnail(articleName = item.name, category = item.category, size = 52.dp)
+                    GarmentCatalogThumbnail(
+                        articleName = item.name,
+                        category = item.category,
+                        imageKey = item.imageKey,
+                        customPhotoUri = item.customPhotoUri,
+                        size = 54.dp
+                    )
                     Column(Modifier.weight(1f)) {
                         Text(item.name, fontWeight = FontWeight.Bold)
                         Text("${item.category} • Lavage ${item.washPriceXof.formatXof()} • Sec ${item.dryCleanPriceXof.formatXof()}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (canManageCatalog) {
+                        IconButton(
+                            onClick = { editingGarment = item },
+                            modifier = Modifier.testTag("article_picker_edit_garment_${item.id}")
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Modifier ${item.name}")
+                        }
                     }
                     Icon(Icons.Filled.AddShoppingCart, contentDescription = "Configurer ${item.name}", tint = RoyalBlue)
                 }
             }
         }
+    }
+
+    if (canManageCatalog && (showCreateGarment || editingGarment != null)) {
+        GarmentPriceEditorDialog(
+            existing = editingGarment,
+            onDismiss = {
+                showCreateGarment = false
+                editingGarment = null
+            },
+            onSaveWithVisual = { draft ->
+                viewModel.saveCatalogItem(
+                    existing = editingGarment,
+                    name = draft.name,
+                    category = draft.category,
+                    pricingMode = draft.pricingMode,
+                    washPriceXof = draft.washPriceXof,
+                    ironPriceXof = draft.ironPriceXof,
+                    dryCleanPriceXof = draft.dryCleanPriceXof,
+                    expressExtraXof = draft.expressExtraXof,
+                    stainExtraXof = draft.stainExtraXof,
+                    proPriceXof = draft.proPriceXof,
+                    active = draft.active,
+                    imageKey = draft.imageKey,
+                    customPhotoUri = draft.customPhotoUri
+                )
+                showCreateGarment = false
+                editingGarment = null
+            }
+        )
     }
 }
 
@@ -344,7 +409,13 @@ private fun OrderArticleConfigScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            GarmentCatalogThumbnail(articleName = item.name, category = item.category, size = 60.dp)
+                            GarmentCatalogThumbnail(
+                                articleName = item.name,
+                                category = item.category,
+                                imageKey = item.imageKey,
+                                customPhotoUri = item.customPhotoUri,
+                                size = 60.dp
+                            )
                             Column {
                                 Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text("${item.category} • ${item.pricingMode}", style = MaterialTheme.typography.bodySmall)

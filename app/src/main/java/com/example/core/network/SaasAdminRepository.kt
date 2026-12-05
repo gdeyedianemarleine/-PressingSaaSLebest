@@ -186,6 +186,114 @@ class SaasAdminRepository(
         targets.size
     }
 
+    fun observeRolePolicies(): Flow<RepoResource<Map<com.example.core.model.UserRole, com.example.core.model.RoleAccessPolicy>>> =
+        firestore.collection("saasRolePolicies")
+            .snapshots()
+            .map<_, RepoResource<Map<com.example.core.model.UserRole, com.example.core.model.RoleAccessPolicy>>> { snap ->
+                val merged = com.example.core.security.RbacGuard.defaultPolicies().toMutableMap()
+                snap.documents.forEach { doc ->
+                    try {
+                        val policy = doc.toObject(
+                            com.example.core.model.RoleAccessPolicy::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                        if (policy != null) {
+                            val role = policy.resolvedRole()
+                            if (role != com.example.core.model.UserRole.SUPER_ADMIN) {
+                                merged[role] = com.example.core.security.RbacGuard.resolvePolicy(role, mapOf(role to policy))
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e("SaasAdminRepo", "Mapping error in saasRolePolicies/${doc.id}", e)
+                    }
+                }
+                RepoResource.Success(merged)
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                emit(RepoResource.Error(handleFirestoreError(e, OperationType.LIST, "saasRolePolicies")))
+            }
+
+    suspend fun seedDefaultRolePoliciesIfMissing(actorUid: String): Result<Unit> =
+        runSafeWrite(OperationType.WRITE, "saasRolePolicies") {
+            val col = firestore.collection("saasRolePolicies")
+            val defaults = com.example.core.security.RbacGuard.defaultPolicies().values
+            val batch = firestore.batch()
+            var hasWrites = false
+            for (policy in defaults) {
+                val docRef = col.document(policy.roleId)
+                val snap = docRef.get().await()
+                if (!snap.exists()) {
+                    hasWrites = true
+                    batch.set(
+                        docRef,
+                        serverTimestampMap(
+                            "roleId" to policy.roleId,
+                            "enabled" to policy.enabled,
+                            "permissions" to policy.permissions.take(40),
+                            "allowedModules" to policy.allowedModules.take(30),
+                            "maxDiscountPercent" to policy.maxDiscountPercent.coerceIn(0L, 100L),
+                            "strictDashboardIsolation" to policy.strictDashboardIsolation,
+                            "notes" to policy.notes.take(300),
+                            "updatedBy" to actorUid.take(128),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+            if (hasWrites) {
+                batch.commit().await()
+            }
+        }
+
+    suspend fun upsertRolePolicy(
+        actorUid: String,
+        policy: com.example.core.model.RoleAccessPolicy
+    ): Result<Unit> = runSafeWrite(OperationType.WRITE, "saasRolePolicies/${policy.roleId}") {
+        val role = policy.resolvedRole()
+        val sanitized = com.example.core.security.RbacGuard.resolvePolicy(role, mapOf(role to policy))
+        val docRef = firestore.collection("saasRolePolicies").document(role.name)
+        val snap = docRef.get().await()
+        if (!snap.exists()) {
+            docRef.set(
+                serverTimestampMap(
+                    "roleId" to role.name,
+                    "enabled" to sanitized.enabled,
+                    "permissions" to sanitized.permissions.take(40),
+                    "allowedModules" to sanitized.allowedModules.take(30),
+                    "maxDiscountPercent" to sanitized.maxDiscountPercent.coerceIn(0L, 100L),
+                    "strictDashboardIsolation" to sanitized.strictDashboardIsolation,
+                    "notes" to sanitized.notes.trim().take(300),
+                    "updatedBy" to actorUid.take(128),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            docRef.update(
+                serverTimestampMap(
+                    "enabled" to sanitized.enabled,
+                    "permissions" to sanitized.permissions.take(40),
+                    "allowedModules" to sanitized.allowedModules.take(30),
+                    "maxDiscountPercent" to sanitized.maxDiscountPercent.coerceIn(0L, 100L),
+                    "strictDashboardIsolation" to sanitized.strictDashboardIsolation,
+                    "notes" to sanitized.notes.trim().take(300),
+                    "updatedBy" to actorUid.take(128),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    suspend fun resetRolePolicyToDefault(
+        actorUid: String,
+        role: com.example.core.model.UserRole
+    ): Result<Unit> = upsertRolePolicy(
+        actorUid = actorUid,
+        policy = com.example.core.security.RbacGuard.defaultPolicyFor(role)
+    )
+
     private suspend fun <T> runSafeWrite(
         op: OperationType,
         path: String,

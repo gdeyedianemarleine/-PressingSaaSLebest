@@ -95,7 +95,7 @@ enum class ScreenId(
     // 06 — Commandes, photos et identification (E052-E071)
     E052("E052", "orders_list", "Liste commandes", ScreenGroup.G06_ORDERS, FeatureModule.M05),
     E053("E053", "orders_pick_customer", "Choix client commande", ScreenGroup.G06_ORDERS, FeatureModule.M05, AppPermission.CREATE_ORDER),
-    E054("E054", "orders_draft", "Brouillon commande", ScreenGroup.G06_ORDERS, FeatureModule.M05, AppPermission.CREATE_ORDER),
+    E054("E054", "orders_draft", "Comptoir • Nouvelle commande", ScreenGroup.G06_ORDERS, FeatureModule.M05, AppPermission.CREATE_ORDER),
     E055("E055", "orders_select_articles", "Sélection articles", ScreenGroup.G06_ORDERS, FeatureModule.M05, AppPermission.CREATE_ORDER),
     E056("E056", "orders_config_article", "Configuration article", ScreenGroup.G06_ORDERS, FeatureModule.M05, AppPermission.CREATE_ORDER),
     E057("E057", "orders_weighing", "Pesée linge", ScreenGroup.G06_ORDERS, FeatureModule.M05, AppPermission.CREATE_ORDER),

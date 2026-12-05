@@ -17,3 +17,12 @@ local.properties
 .env
 debug.keystore
 *-debug.log
+
+# Security: never commit private service account keys or release signing keystores
+*firebase-adminsdk*.json
+*service-account*.json
+serviceAccountKey.json
+*.jks
+*.keystore
+!debug.keystore.base64
+

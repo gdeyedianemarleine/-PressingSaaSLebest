@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -57,10 +58,13 @@ import com.example.core.design.HorizontalBarChartCard
 import com.example.core.design.KpiCard
 import com.example.core.design.SectionHeader
 import com.example.core.design.StatusChip
+import com.example.core.model.AppPermission
 import com.example.core.model.Order
 import com.example.core.model.OrderStatus
+import com.example.core.model.UserRole
 import com.example.core.model.formatXof
 import com.example.core.model.toAbidjanFormatted
+import com.example.core.navigation.ScreenId
 import com.example.ui.PressingAppUiState
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.MidnightNavy
@@ -83,6 +87,10 @@ fun DashboardScreen(
 ) {
     val recentOrders = state.workflow.orders.take(5)
     val lowStockCount = state.ops.stockItems.count { it.quantity <= it.minThreshold }
+    val activePolicy = state.activeRolePolicy
+    val isAdminRole = state.currentRole == UserRole.ADMIN
+    val heroTitle = if (isAdminRole) "ADMINISTRATION PRESSING" else "PRESSING PRO • DIRECTION"
+    val canCreateOrder = state.can(AppPermission.CREATE_ORDER) && state.canAccessScreen(ScreenId.E054)
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -91,12 +99,13 @@ fun DashboardScreen(
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 840.dp)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .testTag(if (isAdminRole) "dash_e025_admin" else "dash_e025"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                // Hero header card matching PRESSING PRO visual identity
+                // Hero header card tailored to OWNER vs ADMIN with strict RBAC badge
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.Transparent)
@@ -105,7 +114,10 @@ fun DashboardScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(
-                                Brush.linearGradient(listOf(MidnightNavy, RoyalBlue))
+                                Brush.linearGradient(
+                                    if (isAdminRole) listOf(Color(0xFF0E2A47), Color(0xFF1565C0))
+                                    else listOf(MidnightNavy, RoyalBlue)
+                                )
                             )
                             .padding(20.dp)
                     ) {
@@ -117,7 +129,7 @@ fun DashboardScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "PRESSING PRO",
+                                        text = heroTitle,
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color.White,
@@ -138,11 +150,31 @@ fun DashboardScreen(
                                     shape = RoundedCornerShape(999.dp)
                                 ) {
                                     Text(
-                                        text = state.currentRole.labelFr,
+                                        text = state.currentRole.shortLabelFr,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = Color.White.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Filled.Security, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = "Droits Super-Admin : ${activePolicy.resolvedPermissions().size} permissions • ${activePolicy.resolvedModules().size} modules • Remise max ${state.maxDiscountPercent}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.94f),
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -162,32 +194,34 @@ fun DashboardScreen(
                                 )
                             }
 
-                            Button(
-                                onClick = onNavigateNewOrder,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = TurquoiseTeal,
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("dashboard_new_order_cta")
-                            ) {
-                                Icon(Icons.Filled.AddCircle, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "Nouvelle commande",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            if (canCreateOrder) {
+                                Button(
+                                    onClick = onNavigateNewOrder,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = TurquoiseTeal,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("dashboard_new_order_cta")
+                                ) {
+                                    Icon(Icons.Filled.AddCircle, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Nouvelle commande",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            if (state.core.catalogItems.isNotEmpty() && state.core.tenant?.catalogConfirmed == false) {
+            if (state.core.catalogItems.isNotEmpty() && state.core.tenant?.catalogConfirmed == false && state.canAccessScreen(ScreenId.E046)) {
                 item {
                     Surface(
                         color = WarningAmber.copy(alpha = 0.12f),
@@ -318,18 +352,39 @@ fun DashboardScreen(
                 }
             }
 
-            // Quick Actions Row
-            item {
-                SectionHeader(title = "Actions rapides")
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    QuickActionTile("Vêtements", Icons.Filled.Sell, onNavigateCatalog, Modifier.weight(1f), "qa_catalog")
-                    QuickActionTile("Clients", Icons.Filled.People, onNavigateCustomers, Modifier.weight(1f), "qa_clients")
-                    QuickActionTile("Scanner", Icons.Filled.QrCodeScanner, onNavigateScanner, Modifier.weight(1f), "qa_scanner")
-                    QuickActionTile("Caisse", Icons.Filled.Payments, onNavigateCash, Modifier.weight(1f), "qa_cash")
+            // Quick Actions Row (strictly filtered by Super-Admin RBAC policy)
+            val quickActions = buildList {
+                if (state.canAccessScreen(ScreenId.E046)) {
+                    add(Triple("Vêtements", Icons.Filled.Sell, "qa_catalog" to onNavigateCatalog))
+                }
+                if (state.canAccessScreen(ScreenId.E036)) {
+                    add(Triple("Clients", Icons.Filled.People, "qa_clients" to onNavigateCustomers))
+                }
+                if (state.canAccessScreen(ScreenId.E070)) {
+                    add(Triple("Scanner", Icons.Filled.QrCodeScanner, "qa_scanner" to onNavigateScanner))
+                }
+                if (state.canAccessScreen(ScreenId.E103)) {
+                    add(Triple("Caisse", Icons.Filled.Payments, "qa_cash" to onNavigateCash))
+                }
+            }
+            if (quickActions.isNotEmpty()) {
+                item {
+                    SectionHeader(title = "Actions rapides autorisées")
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        quickActions.forEach { (label, icon, tagAction) ->
+                            QuickActionTile(
+                                label = label,
+                                icon = icon,
+                                onClick = tagAction.second,
+                                modifier = Modifier.weight(1f),
+                                tag = tagAction.first
+                            )
+                        }
+                    }
                 }
             }
 

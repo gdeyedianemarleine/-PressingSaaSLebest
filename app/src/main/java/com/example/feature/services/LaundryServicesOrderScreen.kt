@@ -29,12 +29,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.Bed
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DryCleaning
@@ -44,8 +50,8 @@ import androidx.compose.material.icons.filled.LocalLaundryService
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +63,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -81,8 +88,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.database.LaundryCloudSyncState
 import com.example.core.database.LaundryOrderEntity
 import com.example.core.database.LaundryOrderStatus
+import com.example.core.database.LaundryOrderSyncState
 import com.example.core.design.EmptyStateView
 import com.example.core.design.SectionHeader
 import com.example.core.design.StatusChip
@@ -97,7 +106,8 @@ import com.example.ui.theme.WarningAmber
 @Composable
 fun LaundryServicesOrderScreen(
     viewModel: OrdersViewModel,
-    onFeedbackMessage: (String) -> Unit = {}
+    onFeedbackMessage: (String) -> Unit = {},
+    onSignInWithGoogle: (() -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -124,7 +134,9 @@ fun LaundryServicesOrderScreen(
             )
         },
         onAdvanceOrderStatus = viewModel::advanceOrderStatus,
-        onDeleteOrder = viewModel::deleteOrder
+        onDeleteOrder = viewModel::deleteOrder,
+        onSyncNow = viewModel::syncNow,
+        onSignInWithGoogle = onSignInWithGoogle
     )
 }
 
@@ -143,7 +155,9 @@ fun LaundryServicesOrderContent(
         customPriceXof: Long?
     ) -> Boolean,
     onAdvanceOrderStatus: (LaundryOrderEntity) -> Unit,
-    onDeleteOrder: (Long) -> Unit
+    onDeleteOrder: (Long) -> Unit,
+    onSyncNow: () -> Unit = {},
+    onSignInWithGoogle: (() -> Unit)? = null
 ) {
     var customerName by rememberSaveable { mutableStateOf("") }
     var customerPhone by rememberSaveable { mutableStateOf("") }
@@ -169,7 +183,20 @@ fun LaundryServicesOrderContent(
                 selectedCount = state.selectedServiceIds.size,
                 selectedTotalXof = effectivePriceXof,
                 activeOrdersCount = state.activeOrdersCount,
-                totalRevenueXof = state.totalRevenueXof
+                totalRevenueXof = state.totalRevenueXof,
+                isSignedIn = state.isSignedIn
+            )
+        }
+
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            CloudSyncStatusBanner(
+                isSignedIn = state.isSignedIn,
+                userDisplayName = state.userDisplayName,
+                userEmail = state.userEmail,
+                syncState = state.cloudSyncState,
+                pendingCount = state.pendingSyncCount,
+                onSyncNow = onSyncNow,
+                onSignInWithGoogle = onSignInWithGoogle
             )
         }
 
@@ -250,7 +277,11 @@ fun LaundryServicesOrderContent(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionHeader(
                     title = "Commandes enregistrées (${state.filteredOrders.size})",
-                    subtitle = "Suivi local persistant des services, clients, statuts et prix"
+                    subtitle = if (state.isSignedIn) {
+                        "Sauvegardées dans le cloud et synchronisées sur tous vos appareils"
+                    } else {
+                        "Suivi local des services, clients, statuts et prix"
+                    }
                 )
                 OrderStatusFilterRow(
                     selectedFilter = state.statusFilter,
@@ -262,7 +293,7 @@ fun LaundryServicesOrderContent(
         if (state.filteredOrders.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyStateView(
-                    icon = Icons.Filled.ReceiptLong,
+                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
                     title = "Aucune commande dans cette vue",
                     description = "Touchez les services dans la grille ci-dessus puis renseignez le client pour démarrer le suivi."
                 )
@@ -288,7 +319,8 @@ private fun ServicesHeroBanner(
     selectedCount: Int,
     selectedTotalXof: Long,
     activeOrdersCount: Int,
-    totalRevenueXof: Long
+    totalRevenueXof: Long,
+    isSignedIn: Boolean
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -317,7 +349,11 @@ private fun ServicesHeroBanner(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Sélection rapide & suivi local hors connexion",
+                            text = if (isSignedIn) {
+                                "Synchronisation cloud Google active multi-appareils"
+                            } else {
+                                "Sélection rapide & suivi local hors connexion"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.82f),
                             maxLines = 1,
@@ -397,6 +433,125 @@ private fun HeroMetricPill(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag(tag)
             )
+        }
+    }
+}
+
+@Composable
+private fun CloudSyncStatusBanner(
+    isSignedIn: Boolean,
+    userDisplayName: String,
+    userEmail: String,
+    syncState: LaundryCloudSyncState,
+    pendingCount: Int,
+    onSyncNow: () -> Unit,
+    onSignInWithGoogle: (() -> Unit)?
+) {
+    val (statusIcon, statusTint, statusLabel) = when {
+        !isSignedIn -> Triple(Icons.Filled.CloudOff, WarningAmber, "Mode local uniquement")
+        syncState is LaundryCloudSyncState.Syncing -> Triple(Icons.Filled.CloudSync, RoyalBlue, "Synchronisation cloud...")
+        syncState is LaundryCloudSyncState.Error -> Triple(Icons.Filled.CloudOff, ErrorRed, syncState.message)
+        pendingCount > 0 -> Triple(Icons.Filled.CloudUpload, WarningAmber, "$pendingCount commande(s) en attente")
+        else -> Triple(Icons.Filled.CloudDone, SuccessGreen, "Cloud synchronisé multi-appareils")
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, statusTint.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("cloud_sync_status_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Surface(
+                    color = statusTint.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = statusIcon,
+                        contentDescription = statusLabel,
+                        tint = statusTint,
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("cloud_sync_status_label")
+                    )
+                    Text(
+                        text = if (isSignedIn) {
+                            userEmail.ifBlank { userDisplayName.ifBlank { "Compte Google connecté" } }
+                        } else {
+                            "Connectez-vous avec Google pour sauvegarder et synchroniser vos commandes."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(8.dp))
+            if (isSignedIn) {
+                OutlinedButton(
+                    onClick = onSyncNow,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("sync_orders_now_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Sync,
+                        contentDescription = "Synchroniser maintenant",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Sync", maxLines = 1)
+                }
+            } else if (onSignInWithGoogle != null) {
+                Button(
+                    onClick = onSignInWithGoogle,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RoyalBlue,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("services_google_sign_in_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Login,
+                        contentDescription = "Se connecter avec Google",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Google", maxLines = 1)
+                }
+            }
         }
     }
 }
@@ -721,12 +876,19 @@ private fun TrackedLaundryOrderCard(
     onDelete: () -> Unit
 ) {
     val status = LaundryOrderStatus.fromRaw(order.status)
+    val syncState = LaundryOrderSyncState.fromRaw(order.syncState)
     val statusColor = when (status) {
         LaundryOrderStatus.PENDING -> WarningAmber
         LaundryOrderStatus.IN_PROGRESS -> RoyalBlue
         LaundryOrderStatus.READY -> TurquoiseTeal
         LaundryOrderStatus.DELIVERED -> SuccessGreen
         LaundryOrderStatus.CANCELLED -> ErrorRed
+    }
+    val (syncIcon, syncColor) = when (syncState) {
+        LaundryOrderSyncState.SYNCED -> Icons.Filled.CloudDone to SuccessGreen
+        LaundryOrderSyncState.SYNCING -> Icons.Filled.CloudSync to RoyalBlue
+        LaundryOrderSyncState.SYNC_ERROR -> Icons.Filled.CloudOff to ErrorRed
+        LaundryOrderSyncState.LOCAL_ONLY -> Icons.Filled.CloudUpload to WarningAmber
     }
     val nextAction = status.nextActionLabel()
 
@@ -756,6 +918,12 @@ private fun TrackedLaundryOrderCard(
                         fontWeight = FontWeight.ExtraBold
                     )
                     StatusChip(label = status.labelFr, color = statusColor)
+                    StatusChip(
+                        label = syncState.labelFr,
+                        color = syncColor,
+                        icon = syncIcon,
+                        modifier = Modifier.testTag("order_sync_badge_${order.id}")
+                    )
                 }
                 Text(
                     text = order.priceXof.formatXof(),

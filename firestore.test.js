@@ -405,3 +405,254 @@ test("Default Super-Admin (lebest2london@gmail.com) manages 5000/8000 FCFA SaaS 
   );
 });
 
+test("User-scoped cloud laundryOrders allow owner CRUD and cross-device list while denying unauthenticated, cross-user, and invalid payloads", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 2000);
+
+  const validOrder = {
+    userId: ALICE_UID,
+    customerName: "Awa Koné",
+    customerPhone: "+225 07 01 02 03 04",
+    customerAddress: "Cocody Angré",
+    servicesSummary: "Lavage • Nettoyage à sec • Repassage",
+    serviceIds: ["washing", "dry_cleaning", "ironing"],
+    status: "PENDING",
+    priceXof: 5500,
+    notes: "Livraison souhaitée samedi",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Unauthenticated cannot read or write
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("laundryOrders").get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_unauth").set(validOrder)
+  );
+
+  // Owner can list even when empty
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("laundryOrders").get());
+
+  // Owner can create valid order
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_001").set(validOrder)
+  );
+
+  // Reject @DocumentId "id" field or future timestamp or invalid status
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_bad_id").set({
+      ...validOrder,
+      id: "lo_bad_id",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_bad_ts").set({
+      ...validOrder,
+      createdAt: new Date(Date.now() + 120000),
+      updatedAt: new Date(Date.now() + 120000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_bad_status").set({
+      ...validOrder,
+      status: "INVALID_STATE",
+    })
+  );
+
+  // Owner partial status update succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_001").update({
+      status: "IN_PROGRESS",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Immutable userId or createdAt mutation fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_001").update({
+      userId: BOB_UID,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_001").update({
+      createdAt: new Date(Date.now() - 400),
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Cross-user isolation: Bob cannot read, list, update, or delete Alice's laundry orders
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("laundryOrders").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_001").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_001").update({
+      status: "DELIVERED",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_001").delete());
+
+  // Owner can delete their own synced order
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("laundryOrders").doc("lo_001").delete());
+});
+
+test("Super-Admin exclusively governs /saasRolePolicies and non-Super-Admin cannot escalate membership to SUPER_ADMIN", async () => {
+  await seedTenantMembership(ALICE_UID, TENANT_A, "OWNER");
+  const superAdminUid = "super_admin_lebest2london";
+  const superAdminDb = testEnv
+    .authenticatedContext(superAdminUid, { email: "lebest2london@gmail.com" })
+    .firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@pressing.ci" }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const ts = new Date(Date.now() - 2000);
+
+  const receptionistPolicy = {
+    roleId: "RECEPTIONIST",
+    enabled: true,
+    permissions: ["VIEW_DASHBOARD", "MANAGE_CUSTOMERS", "CREATE_ORDER", "RECORD_PAYMENT"],
+    allowedModules: ["M01", "M02", "M03", "M04", "M05", "M06", "M07"],
+    maxDiscountPercent: 5,
+    strictDashboardIsolation: true,
+    notes: "Droits stricts comptoir",
+    updatedBy: superAdminUid,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Unauthenticated cannot read or write /saasRolePolicies
+  await assertFails(unauthDb.collection("saasRolePolicies").get());
+  await assertFails(unauthDb.collection("saasRolePolicies").doc("RECEPTIONIST").set(receptionistPolicy));
+
+  // Regular tenant OWNER cannot create a role policy
+  await assertFails(aliceDb.collection("saasRolePolicies").doc("RECEPTIONIST").set(receptionistPolicy));
+
+  // Super-Admin creates and updates /saasRolePolicies/RECEPTIONIST
+  await assertSucceeds(superAdminDb.collection("saasRolePolicies").doc("RECEPTIONIST").set(receptionistPolicy));
+  await assertSucceeds(
+    superAdminDb.collection("saasRolePolicies").doc("RECEPTIONIST").update({
+      enabled: false,
+      maxDiscountPercent: 0,
+      permissions: ["VIEW_DASHBOARD"],
+      updatedBy: superAdminUid,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Regular signed-in user can read /saasRolePolicies (to enforce live policy), but cannot update or delete
+  await assertSucceeds(aliceDb.collection("saasRolePolicies").doc("RECEPTIONIST").get());
+  await assertSucceeds(aliceDb.collection("saasRolePolicies").get());
+  await assertFails(
+    aliceDb.collection("saasRolePolicies").doc("RECEPTIONIST").update({
+      enabled: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(aliceDb.collection("saasRolePolicies").doc("RECEPTIONIST").delete());
+  await assertFails(superAdminDb.collection("saasRolePolicies").doc("RECEPTIONIST").delete());
+
+  // Tenant OWNER cannot escalate a new or existing membership to SUPER_ADMIN
+  await assertFails(
+    aliceDb.collection("tenants").doc(TENANT_A).collection("memberships").doc("staff_hack").set({
+      tenantId: TENANT_A,
+      uid: "staff_hack",
+      displayName: "Escalation Attempt",
+      roleId: "SUPER_ADMIN",
+      active: true,
+      memberUids: [ALICE_UID, "staff_hack"],
+      createdBy: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Creating a normal RECEPTIONIST staff member succeeds, but upgrading them to SUPER_ADMIN fails
+  await assertSucceeds(
+    aliceDb.collection("tenants").doc(TENANT_A).collection("memberships").doc("staff_ok").set({
+      tenantId: TENANT_A,
+      uid: "staff_ok",
+      displayName: "Agent Comptoir",
+      roleId: "RECEPTIONIST",
+      active: true,
+      memberUids: [ALICE_UID, "staff_ok"],
+      createdBy: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("tenants").doc(TENANT_A).collection("memberships").doc("staff_ok").update({
+      roleId: "SUPER_ADMIN",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+});
+
+test("CatalogItem accepts valid imageKey and customPhotoUri on create/update and rejects oversized values", async () => {
+  await seedTenantMembership(ALICE_UID, TENANT_A, "OWNER");
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = new Date(Date.now() - 2000);
+
+  // Create with valid built-in gallery imageKey succeeds
+  await assertSucceeds(
+    aliceDb.collection("tenants").doc(TENANT_A).collection("catalogItems").doc("cat_boubou").set({
+      tenantId: TENANT_A,
+      name: "Grand Boubou Brodé",
+      category: "Traditionnel",
+      pricingMode: "PIECE",
+      washPriceXof: 2500,
+      ironPriceXof: 1000,
+      dryCleanPriceXof: 3500,
+      expressExtraXof: 1000,
+      stainExtraXof: 500,
+      proPriceXof: 2000,
+      imageKey: "trad_boubou_blanc_or",
+      customPhotoUri: "",
+      active: true,
+      version: 1,
+      memberUids: [ALICE_UID],
+      createdBy: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Update imageKey and customPhotoUri succeeds
+  await assertSucceeds(
+    aliceDb.collection("tenants").doc(TENANT_A).collection("catalogItems").doc("cat_boubou").update({
+      imageKey: "trad_bazin_bleu",
+      customPhotoUri: "/data/user/0/com.example/files/garment_photos/garment_1700000.jpg",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Oversized imageKey (>80 chars) fails on create and update
+  await assertFails(
+    aliceDb.collection("tenants").doc(TENANT_A).collection("catalogItems").doc("cat_boubou").update({
+      imageKey: "x".repeat(85),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("tenants").doc(TENANT_A).collection("catalogItems").doc("cat_bad_uri").set({
+      tenantId: TENANT_A,
+      name: "Chemise Bad URI",
+      category: "Hauts",
+      pricingMode: "PIECE",
+      washPriceXof: 500,
+      ironPriceXof: 300,
+      dryCleanPriceXof: 800,
+      imageKey: "tops_chemise_blanche",
+      customPhotoUri: "u".repeat(505),
+      active: true,
+      version: 1,
+      memberUids: [ALICE_UID],
+      createdBy: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+
+

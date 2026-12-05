@@ -1,9 +1,17 @@
-name: Auto-Notification Compil
+name: Auto-Notification & Build APK
 
 on:
   push:
     branches:
       - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-and-notify-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-notify:
@@ -12,50 +20,127 @@ jobs:
       - name: Checkout du code
         uses: actions/checkout@v4
 
-      # ÉTAPE AJOUTÉE : Recréer le fichier de configuration Google manquant pour la compilation
-      - name: Restaurer google-services.json
+      - name: Vérifier les secrets configurés
+        id: check_secrets
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "has_google_services=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_google_services=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "has_firebase_sa=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_firebase_sa=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_release_signing=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Configuration de Java JDK 17
+      - name: Restaurer google-services.json depuis les Secrets
+        if: steps.check_secrets.outputs.has_google_services == 'true'
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+
+      - name: Préparer .env et keystores
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > my-upload-key.jks
+          fi
+
+      - name: Configuration de Java JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
-          cache: gradle
+
+      - name: Configuration de Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Autoriser Gradle
         run: chmod +x gradlew
 
-      # Compilation de l'APK
-      - name: Compilation de l'APK (Release)
-        run: ./gradlew assembleRelease
+      - name: Exécuter les tests unitaires et Robolectric
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Sauvegarder l'APK généré
+      - name: Compilation de l'APK (Release signée)
+        if: steps.check_secrets.outputs.has_release_signing == 'true'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Compilation de l'APK (Debug si keystore Release non configuré)
+        if: steps.check_secrets.outputs.has_release_signing != 'true'
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Sauvegarder l'APK Release
+        if: steps.check_secrets.outputs.has_release_signing == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: application-apk
+          name: pressingpro-release-apk
           path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
 
-      - name: Authentification Firebase
+      - name: Sauvegarder l'APK Debug
+        if: steps.check_secrets.outputs.has_release_signing != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pressingpro-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Authentification Firebase (FCM HTTP v1)
         id: auth
+        if: steps.check_secrets.outputs.has_firebase_sa == 'true'
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          token_format: 'access_token'
+          access_token_scopes: 'https://www.googleapis.com/auth/firebase.messaging'
 
-      - name: Envoyer la notification Push
+      - name: Envoyer la notification Push FCM v1
+        if: steps.check_secrets.outputs.has_firebase_sa == 'true'
+        env:
+          FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FCM_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          BUILD_TYPE: ${{ steps.check_secrets.outputs.has_release_signing == 'true' && 'Release' || 'Debug' }}
         run: |
-          PROJECT_ID=$(echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}' | jq -r '.project_id')
-          
-          curl -X POST "https://googleapis.com" \
-          -H "Authorization: Bearer ${{ steps.auth.outputs.access_token }}" \
-          -H "Content-Type: application/json" \
-          -d '{
-            "message": {
-              "topic": "mises_a_jour",
-              "notification": {
-                "title": "Application mise à jour !",
-                "body": "Une nouvelle version de l'\''application vient d'\''être compilée. Ouvrez l'\''application !"
+          PROJECT_ID=$(jq -r '.project_id' <<< "$FIREBASE_SA_JSON")
+          if [ -z "$PROJECT_ID" ] || [ "$PROJECT_ID" = "null" ]; then
+            echo "Erreur : project_id introuvable dans FIREBASE_SERVICE_ACCOUNT_JSON." >&2
+            exit 1
+          fi
+          PAYLOAD=$(jq -n --arg buildType "$BUILD_TYPE" '{
+            message: {
+              topic: "mises_a_jour",
+              notification: {
+                title: "Application mise à jour !",
+                body: ("Une nouvelle version (" + $buildType + ") de Pressing Pro vient d\u2019être compilée. Ouvrez l\u2019application !")
               }
             }
-          }'
+          }')
+          curl --fail-with-body -sS -X POST \
+            "https://fcm.googleapis.com/v1/projects/${PROJECT_ID}/messages:send" \
+            -H "Authorization: Bearer ${FCM_ACCESS_TOKEN}" \
+            -H "Content-Type: application/json; charset=UTF-8" \
+            -d "$PAYLOAD"

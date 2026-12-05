@@ -139,7 +139,7 @@ fun KpiCard(
     }
     if (onClick != null) {
         Card(
-            modifier = modifier,
+            modifier = modifier.pressBounce(),
             onClick = onClick,
             colors = CardDefaults.cardColors(containerColor = containerColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),

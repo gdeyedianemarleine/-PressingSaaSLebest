@@ -66,6 +66,7 @@ import com.example.core.model.UserRole
 import com.example.core.model.toAbidjanFormatted
 import com.example.core.navigation.AppNavigator
 import com.example.core.navigation.ScreenId
+import com.example.core.security.RbacGuard
 import com.example.ui.PressingAppUiState
 import com.example.ui.PressingViewModel
 import com.example.ui.saveMembership
@@ -95,7 +96,7 @@ fun Group01AuthSecurityRouter(
         ScreenId.E009 -> SessionsDevicesScreen(state, viewModel, onSignOut)
         ScreenId.E010 -> UserProfileScreen(state, viewModel)
         ScreenId.E011 -> StaffInviteScreen(state, viewModel)
-        ScreenId.E012 -> RolesPermissionsScreen(state, viewModel)
+        ScreenId.E012 -> RolesPermissionsScreen(state, viewModel, navigator)
         ScreenId.E013 -> AccessLogScreen(state)
         ScreenId.E014 -> AccessDeniedScreen(
             screenTitle = "Zone restreinte",
@@ -416,13 +417,14 @@ private fun StaffInviteScreen(state: PressingAppUiState, viewModel: PressingView
                     PressingTextField(displayName, { displayName = it }, "Nom complet *")
                     PressingTextField(email, { email = it }, "Adresse e-mail")
                     Text("Rôle attribué", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    UserRole.entries.chunked(3).forEach { row ->
+                    val assignableRoles = RbacGuard.assignableRolesFor(state.currentRole)
+                    assignableRoles.chunked(3).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             row.forEach { r ->
                                 FilterChip(
                                     selected = selectedRole == r,
                                     onClick = { selectedRole = r },
-                                    label = { Text(r.labelFr.take(15), maxLines = 1) }
+                                    label = { Text(r.shortLabelFr, maxLines = 1) }
                                 )
                             }
                         }
@@ -472,8 +474,15 @@ private fun StaffInviteScreen(state: PressingAppUiState, viewModel: PressingView
 }
 
 @Composable
-private fun RolesPermissionsScreen(state: PressingAppUiState, viewModel: PressingViewModel) {
+private fun RolesPermissionsScreen(
+    state: PressingAppUiState,
+    viewModel: PressingViewModel,
+    navigator: AppNavigator
+) {
     var editingMember by remember { mutableStateOf<Membership?>(null) }
+    val assignableRoles = remember(state.currentRole) {
+        RbacGuard.assignableRolesFor(state.currentRole)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -483,11 +492,28 @@ private fun RolesPermissionsScreen(state: PressingAppUiState, viewModel: Pressin
         item {
             SectionHeader(
                 title = "Gestion des accès (${state.core.memberships.size})",
-                subtitle = "Touchez un collaborateur pour ajuster son rôle ou ses agences"
+                subtitle = "Les droits détaillés de chaque rôle sont définis de façon stricte par le Super-Admin"
             )
+            if (state.isPlatformSuperAdmin || state.currentRole == UserRole.SUPER_ADMIN) {
+                Button(
+                    onClick = { navigator.openScreen(ScreenId.E035) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("e012_open_superadmin_rbac_btn")
+                ) {
+                    Icon(Icons.Filled.AdminPanelSettings, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Configurer la matrice RBAC stricte (Super-Admin)")
+                }
+            }
         }
         items(state.core.memberships, key = { it.id }) { m ->
             val role = m.resolvedRole()
+            val policy = RbacGuard.resolvePolicy(role, state.saasAdmin.rolePolicies)
+            val canModifyTarget = state.can(AppPermission.MANAGE_STAFF_RBAC) &&
+                (role != UserRole.SUPER_ADMIN || state.currentRole == UserRole.SUPER_ADMIN)
             val agencySummary = if (role.isEnterpriseWide || m.agencyIds.isEmpty()) {
                 "Toutes agences"
             } else {
@@ -496,7 +522,7 @@ private fun RolesPermissionsScreen(state: PressingAppUiState, viewModel: Pressin
                     .joinToString(", ")
             }
             ElevatedCard(
-                onClick = { if (state.can(AppPermission.MANAGE_STAFF_RBAC)) editingMember = m },
+                onClick = { if (canModifyTarget) editingMember = m },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -505,15 +531,25 @@ private fun RolesPermissionsScreen(state: PressingAppUiState, viewModel: Pressin
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(m.displayName, fontWeight = FontWeight.Bold)
                         Text("${role.labelFr} • $agencySummary", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            text = if (policy.enabled) {
+                                "${policy.resolvedPermissions().size} permissions • Remise max ${policy.maxDiscountPercent}%"
+                            } else {
+                                "Rôle suspendu par le Super-Admin"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (policy.enabled) RoyalBlue else ErrorRedAccessible
+                        )
                         if (m.email.isNotBlank()) {
                             Text(m.email, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Switch(
                         checked = m.active,
+                        enabled = canModifyTarget,
                         onCheckedChange = { newActive ->
                             viewModel.saveMembership(m.uid, m.displayName, m.email, role, m.agencyIds, newActive)
                         }
@@ -537,13 +573,13 @@ private fun RolesPermissionsScreen(state: PressingAppUiState, viewModel: Pressin
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("Rôle attribué", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    UserRole.entries.chunked(2).forEach { pair ->
+                    assignableRoles.chunked(2).forEach { pair ->
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             pair.forEach { r ->
                                 FilterChip(
                                     selected = editRole == r,
                                     onClick = { editRole = r },
-                                    label = { Text(r.labelFr.take(18), maxLines = 1) }
+                                    label = { Text(r.shortLabelFr, maxLines = 1) }
                                 )
                             }
                         }

@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.lifecycle.viewModelScope
 import com.example.core.accounting.JournalLineInput
 import com.example.core.model.Agency
+import com.example.core.model.AppPermission
 import com.example.core.model.CashSession
 import com.example.core.model.CatalogItem
 import com.example.core.model.Customer
@@ -19,12 +20,14 @@ import com.example.core.model.OrderLine
 import com.example.core.model.OrderStatus
 import com.example.core.model.Payment
 import com.example.core.model.PurchaseOrder
+import com.example.core.model.RoleAccessPolicy
 import com.example.core.model.SaasSubscriptionPlan
 import com.example.core.model.StockItem
 import com.example.core.model.Supplier
 import com.example.core.model.UserRole
 import com.example.core.network.OrderLineDraftInput
 import com.example.core.network.SplitPaymentPart
+import com.example.core.security.RbacGuard
 import kotlinx.coroutines.launch
 
 fun PressingViewModel.createTenantOnboarding(
@@ -71,9 +74,10 @@ fun PressingViewModel.updateUserProfileDetails(displayName: String, email: Strin
         extRepo.updateUserProfileDetails(uid = uid, displayName = displayName, email = email)
     }
 
-fun PressingViewModel.confirmAllCatalog() = launchWrite("Tarifs du catalogue confirmés et activés") { st ->
-    pressingRepo.confirmAllCatalogItems(st.activeTenantId, st.core.catalogItems)
-}
+fun PressingViewModel.confirmAllCatalog() =
+    launchProtectedWrite(AppPermission.CONFIRM_CATALOG, "Tarifs du catalogue confirmés et activés") { st ->
+        pressingRepo.confirmAllCatalogItems(st.activeTenantId, st.core.catalogItems)
+    }
 
 fun PressingViewModel.saveCustomer(
     existingId: String?,
@@ -88,7 +92,10 @@ fun PressingViewModel.saveCustomer(
     consentSms: Boolean,
     consentWhatsapp: Boolean,
     archived: Boolean = false
-) = launchWrite(if (existingId == null) "Client enregistré" else "Fiche client mise à jour") { st ->
+) = launchProtectedWrite(
+    AppPermission.MANAGE_CUSTOMERS,
+    if (existingId == null) "Client enregistré" else "Fiche client mise à jour"
+) { st ->
     pressingRepo.upsertCustomer(
         tenantId = st.activeTenantId,
         agencyId = st.activeAgencyId,
@@ -110,7 +117,7 @@ fun PressingViewModel.saveCustomer(
 }
 
 fun PressingViewModel.mergeCustomers(primary: Customer, duplicate: Customer) =
-    launchWrite("Doublon fusionné vers ${primary.name}") { st ->
+    launchProtectedWrite(AppPermission.MERGE_CUSTOMERS, "Doublon fusionné vers ${primary.name}") { st ->
         pressingRepo.mergeCustomers(st.activeTenantId, uid, primary, duplicate)
     }
 
@@ -125,25 +132,42 @@ fun PressingViewModel.saveCatalogItem(
     expressExtraXof: Long,
     stainExtraXof: Long,
     proPriceXof: Long,
-    active: Boolean
-) = launchWrite("Article tarifaire enregistré") { st ->
-    pressingRepo.upsertCatalogItem(
-        tenantId = st.activeTenantId,
-        agencyId = st.activeAgencyId,
-        uid = uid,
-        memberUids = st.memberUids,
-        existing = existing,
-        name = name,
-        category = category,
-        pricingMode = pricingMode,
-        washPriceXof = washPriceXof,
-        ironPriceXof = ironPriceXof,
-        dryCleanPriceXof = dryCleanPriceXof,
-        expressExtraXof = expressExtraXof,
-        stainExtraXof = stainExtraXof,
-        proPriceXof = proPriceXof,
-        active = active
-    )
+    active: Boolean,
+    imageKey: String = existing?.imageKey.orEmpty(),
+    customPhotoUri: String = existing?.customPhotoUri.orEmpty(),
+    onSaved: (String) -> Unit = {}
+) {
+    if (!requirePermission(AppPermission.MANAGE_CATALOG)) return
+    viewModelScope.launch {
+        _busy.value = true
+        val st = uiState.value
+        val result = pressingRepo.upsertCatalogItem(
+            tenantId = st.activeTenantId,
+            agencyId = st.activeAgencyId,
+            uid = uid,
+            memberUids = st.memberUids,
+            existing = existing,
+            name = name,
+            category = category,
+            pricingMode = pricingMode,
+            washPriceXof = washPriceXof,
+            ironPriceXof = ironPriceXof,
+            dryCleanPriceXof = dryCleanPriceXof,
+            expressExtraXof = expressExtraXof,
+            stainExtraXof = stainExtraXof,
+            proPriceXof = proPriceXof,
+            active = active,
+            imageKey = imageKey,
+            customPhotoUri = customPhotoUri
+        )
+        _busy.value = false
+        result.onSuccess { savedId ->
+            _feedbackMessage.value = "Vêtement « ${name.trim()} » enregistré"
+            onSaved(savedId)
+        }.onFailure { err ->
+            _feedbackMessage.value = err.localizedMessage ?: "Erreur lors de l'enregistrement du vêtement"
+        }
+    }
 }
 
 fun PressingViewModel.submitNewOrder(
@@ -159,6 +183,9 @@ fun PressingViewModel.submitNewOrder(
     idempotencyKey: String,
     onCreated: (String) -> Unit
 ) {
+    if (!requirePermission(AppPermission.CREATE_ORDER)) return
+    val subtotalCheck = lines.sumOf { it.quantity * it.unitPriceXof + it.supplementsXof }
+    if (!requireDiscountWithinLimit(subtotalCheck, discountXof)) return
     viewModelScope.launch {
         _busy.value = true
         val st = uiState.value
@@ -211,6 +238,9 @@ fun PressingViewModel.createQuoteOrder(
     notes: String,
     onCreated: (String) -> Unit = {}
 ) {
+    if (!requirePermission(AppPermission.CREATE_ORDER)) return
+    val subtotalCheck = lines.sumOf { it.quantity * it.unitPriceXof + it.supplementsXof }
+    if (!requireDiscountWithinLimit(subtotalCheck, discountXof)) return
     viewModelScope.launch {
         _busy.value = true
         val st = uiState.value
@@ -245,7 +275,7 @@ fun PressingViewModel.createQuoteOrder(
 }
 
 fun PressingViewModel.convertQuoteToOrder(quoteOrder: Order, lines: List<OrderLine>) =
-    launchWrite("Devis ${quoteOrder.number} converti en commande") { st ->
+    launchProtectedWrite(AppPermission.CREATE_ORDER, "Devis ${quoteOrder.number} converti en commande") { st ->
         val customer = st.core.customers.firstOrNull { it.id == quoteOrder.customerId }
         extRepo.convertQuoteToValidatedOrder(
             tenantId = st.activeTenantId,
@@ -264,18 +294,22 @@ fun PressingViewModel.updateOrderControlled(
     discountXof: Long,
     deliveryFeeXof: Long,
     notes: String
-) = launchWrite("Commande ${order.number} mise à jour") { st ->
-    extRepo.updateOrderControlled(
-        tenantId = st.activeTenantId,
-        uid = uid,
-        memberUids = st.memberUids,
-        order = order,
-        express = express,
-        promisedAtEpochMs = promisedAtEpochMs,
-        discountXof = discountXof,
-        deliveryFeeXof = deliveryFeeXof,
-        notes = notes
-    )
+) {
+    if (!requirePermission(AppPermission.CREATE_ORDER)) return
+    if (!requireDiscountWithinLimit(order.subtotalXof.coerceAtLeast(order.totalXof), discountXof)) return
+    launchWrite("Commande ${order.number} mise à jour") { st ->
+        extRepo.updateOrderControlled(
+            tenantId = st.activeTenantId,
+            uid = uid,
+            memberUids = st.memberUids,
+            order = order,
+            express = express,
+            promisedAtEpochMs = promisedAtEpochMs,
+            discountXof = discountXof,
+            deliveryFeeXof = deliveryFeeXof,
+            notes = notes
+        )
+    }
 }
 
 fun PressingViewModel.saveOrderDraftOffline(
@@ -287,6 +321,7 @@ fun PressingViewModel.saveOrderDraftOffline(
     paidXof: Long,
     notes: String
 ) {
+    if (!requirePermission(AppPermission.CREATE_ORDER)) return
     viewModelScope.launch {
         val st = uiState.value
         pressingRepo.saveOrderDraftLocally(
@@ -315,31 +350,40 @@ fun PressingViewModel.advanceGarment(
     qualityPassed: Boolean? = null,
     damagedBlocked: Boolean? = null,
     reworkReason: String? = null
-) = launchWrite("Pièce ${garment.code} -> ${newStage.labelFr}") { st ->
-    val order = st.workflow.orders.firstOrNull { it.id == garment.orderId }
-    val orderGarments = st.workflow.garments.filter { it.orderId == garment.orderId }
-    pressingRepo.advanceGarmentStage(
-        tenantId = st.activeTenantId,
-        uid = uid,
-        operatorName = st.profile?.displayName ?: userDisplayName,
-        garment = garment,
-        newStage = newStage,
-        orderGarments = orderGarments,
-        order = order,
-        rackLocation = rackLocation,
-        batchId = batchId,
-        afterPhotoUri = afterPhotoUri,
-        qualityPassed = qualityPassed,
-        damagedBlocked = damagedBlocked,
-        reworkReason = reworkReason
-    )
+) {
+    val requiredPerm = if (qualityPassed != null) {
+        AppPermission.QUALITY_CONTROL
+    } else if (newStage == GarmentStage.REMISE) {
+        AppPermission.DELIVER_ORDER
+    } else {
+        AppPermission.WORKSHOP_TRANSITION
+    }
+    launchProtectedWrite(requiredPerm, "Pièce ${garment.code} -> ${newStage.labelFr}") { st ->
+        val order = st.workflow.orders.firstOrNull { it.id == garment.orderId }
+        val orderGarments = st.workflow.garments.filter { it.orderId == garment.orderId }
+        pressingRepo.advanceGarmentStage(
+            tenantId = st.activeTenantId,
+            uid = uid,
+            operatorName = st.profile?.displayName ?: userDisplayName,
+            garment = garment,
+            newStage = newStage,
+            orderGarments = orderGarments,
+            order = order,
+            rackLocation = rackLocation,
+            batchId = batchId,
+            afterPhotoUri = afterPhotoUri,
+            qualityPassed = qualityPassed,
+            damagedBlocked = damagedBlocked,
+            reworkReason = reworkReason
+        )
+    }
 }
 
 fun PressingViewModel.transferGarmentInterAgency(
     garment: Garment,
     targetAgencyName: String,
     reason: String
-) = launchWrite("Transfert vers $targetAgencyName enregistré") { st ->
+) = launchProtectedWrite(AppPermission.WORKSHOP_TRANSITION, "Transfert vers $targetAgencyName enregistré") { st ->
     extRepo.transferGarmentInterAgency(
         tenantId = st.activeTenantId,
         uid = uid,
@@ -355,16 +399,23 @@ fun PressingViewModel.updateOrderStatus(
     newStatus: OrderStatus,
     signatureNote: String = "",
     cancelReason: String = ""
-) = launchWrite("Commande ${order.number} -> ${newStatus.labelFr}") { st ->
-    pressingRepo.updateOrderStatusAndPickup(
-        tenantId = st.activeTenantId,
-        uid = uid,
-        memberUids = st.memberUids,
-        order = order,
-        newStatus = newStatus,
-        pickupSignatureNote = signatureNote,
-        cancelReason = cancelReason
-    )
+) {
+    val requiredPerm = when (newStatus) {
+        OrderStatus.ANNULEE -> AppPermission.CANCEL_ORDER
+        OrderStatus.REMISE, OrderStatus.PARTIELLEMENT_REMISE -> AppPermission.DELIVER_ORDER
+        else -> AppPermission.CREATE_ORDER
+    }
+    launchProtectedWrite(requiredPerm, "Commande ${order.number} -> ${newStatus.labelFr}") { st ->
+        pressingRepo.updateOrderStatusAndPickup(
+            tenantId = st.activeTenantId,
+            uid = uid,
+            memberUids = st.memberUids,
+            order = order,
+            newStatus = newStatus,
+            pickupSignatureNote = signatureNote,
+            cancelReason = cancelReason
+        )
+    }
 }
 
 fun PressingViewModel.collectPayment(
@@ -373,7 +424,8 @@ fun PressingViewModel.collectPayment(
     method: String,
     providerRef: String,
     confirmImmediately: Boolean = true
-) = launchWrite(
+) = launchProtectedWrite(
+    AppPermission.COLLECT_PAYMENT,
     if (confirmImmediately) "Paiement de $amountXof FCFA confirmé"
     else "Demande Mobile Money de $amountXof FCFA en attente"
 ) { st ->
@@ -394,7 +446,7 @@ fun PressingViewModel.collectPayment(
 }
 
 fun PressingViewModel.recordSplitPayment(order: Order, parts: List<SplitPaymentPart>) =
-    launchWrite("Paiement mixte enregistré") { st ->
+    launchProtectedWrite(AppPermission.COLLECT_PAYMENT, "Paiement mixte enregistré") { st ->
         val customer = st.core.customers.firstOrNull { it.id == order.customerId }
         extRepo.recordSplitPaymentAtomic(
             tenantId = st.activeTenantId,
@@ -409,7 +461,7 @@ fun PressingViewModel.recordSplitPayment(order: Order, parts: List<SplitPaymentP
     }
 
 fun PressingViewModel.confirmMobileMoneyPayment(payment: Payment, verifiedRef: String) =
-    launchWrite("Paiement Mobile Money confirmé") { st ->
+    launchProtectedWrite(AppPermission.COLLECT_PAYMENT, "Paiement Mobile Money confirmé") { st ->
         val order = st.workflow.orders.firstOrNull { it.id == payment.orderId }
         val customer = st.core.customers.firstOrNull { it.id == payment.customerId }
         extRepo.confirmPendingMobileMoneyPayment(
@@ -424,7 +476,7 @@ fun PressingViewModel.confirmMobileMoneyPayment(payment: Payment, verifiedRef: S
     }
 
 fun PressingViewModel.failMobileMoneyPayment(payment: Payment, reason: String) =
-    launchWrite("Paiement marqué en échec") { st ->
+    launchProtectedWrite(AppPermission.COLLECT_PAYMENT, "Paiement marqué en échec") { st ->
         extRepo.failPendingMobileMoneyPayment(
             tenantId = st.activeTenantId,
             uid = uid,
@@ -435,7 +487,7 @@ fun PressingViewModel.failMobileMoneyPayment(payment: Payment, reason: String) =
     }
 
 fun PressingViewModel.refundPayment(payment: Payment, reason: String) =
-    launchWrite("Remboursement enregistré") { st ->
+    launchProtectedWrite(AppPermission.REFUND_PAYMENT, "Remboursement enregistré") { st ->
         val order = st.workflow.orders.firstOrNull { it.id == payment.orderId }
         opsRepo.refundPaymentAtomic(
             tenantId = st.activeTenantId,
@@ -449,7 +501,7 @@ fun PressingViewModel.refundPayment(payment: Payment, reason: String) =
     }
 
 fun PressingViewModel.openCashSession(openingXof: Long) =
-    launchWrite("Session de caisse ouverte") { st ->
+    launchProtectedWrite(AppPermission.MANAGE_CASH_SESSION, "Session de caisse ouverte") { st ->
         opsRepo.openCashSession(
             tenantId = st.activeTenantId,
             agencyId = st.activeAgencyId,
@@ -465,7 +517,7 @@ fun PressingViewModel.recordManualCashMovement(
     direction: String,
     amountXof: Long,
     reason: String
-) = launchWrite("Mouvement de caisse enregistré") { st ->
+) = launchProtectedWrite(AppPermission.MANAGE_CASH_SESSION, "Mouvement de caisse enregistré") { st ->
     opsRepo.recordManualCashMovement(
         tenantId = st.activeTenantId,
         agencyId = st.activeAgencyId,
@@ -479,7 +531,7 @@ fun PressingViewModel.recordManualCashMovement(
 }
 
 fun PressingViewModel.closeCashSession(session: CashSession, countedXof: Long, closureNote: String) =
-    launchWrite("Caisse clôturée") { st ->
+    launchProtectedWrite(AppPermission.MANAGE_CASH_SESSION, "Caisse clôturée") { st ->
         opsRepo.closeCashSession(st.activeTenantId, session, countedXof, closureNote)
     }
 
@@ -488,7 +540,7 @@ fun PressingViewModel.postManualJournalEntry(
     reference: String,
     description: String,
     lines: List<JournalLineInput>
-) = launchWrite("Écriture SYSCOHADA enregistrée") { st ->
+) = launchProtectedWrite(AppPermission.POST_JOURNAL_ENTRY, "Écriture SYSCOHADA enregistrée") { st ->
     opsRepo.postBalancedJournalEntry(
         tenantId = st.activeTenantId,
         agencyId = st.activeAgencyId,
@@ -502,12 +554,12 @@ fun PressingViewModel.postManualJournalEntry(
 }
 
 fun PressingViewModel.reverseJournalEntry(entry: JournalEntry) =
-    launchWrite("Écriture contrepassée") { st ->
+    launchProtectedWrite(AppPermission.POST_JOURNAL_ENTRY, "Écriture contrepassée") { st ->
         opsRepo.reverseJournalEntry(st.activeTenantId, uid, st.memberUids, entry)
     }
 
 fun PressingViewModel.closeAccountingPeriod(periodKey: String) =
-    launchWrite("Période $periodKey clôturée") { st ->
+    launchProtectedWrite(AppPermission.CLOSE_ACCOUNTING_PERIOD, "Période $periodKey clôturée") { st ->
         extRepo.closeAccountingPeriodEntries(
             tenantId = st.activeTenantId,
             agencyId = st.activeAgencyId,
@@ -518,9 +570,10 @@ fun PressingViewModel.closeAccountingPeriod(periodKey: String) =
         )
     }
 
-fun PressingViewModel.validateAiLog(logId: String) = launchWrite("Suggestion IA validée") { st ->
-    opsRepo.validateAiLog(st.activeTenantId, logId)
-}
+fun PressingViewModel.validateAiLog(logId: String) =
+    launchProtectedWrite(AppPermission.USE_AI_ASSISTANT, "Suggestion IA validée") { st ->
+        opsRepo.validateAiLog(st.activeTenantId, logId)
+    }
 
 fun PressingViewModel.updateTenantConfig(
     name: String,
@@ -532,7 +585,7 @@ fun PressingViewModel.updateTenantConfig(
     catalogConfirmed: Boolean,
     photoRetentionDays: Long,
     enabledModules: List<String>
-) = launchWrite("Paramètres entreprise enregistrés") { st ->
+) = launchProtectedWrite(AppPermission.MANAGE_TENANT_SETTINGS, "Paramètres entreprise enregistrés") { st ->
     pressingRepo.updateTenantSettings(
         tenantId = st.activeTenantId,
         uid = uid,
@@ -549,7 +602,7 @@ fun PressingViewModel.updateTenantConfig(
 }
 
 fun PressingViewModel.addAgency(name: String, address: String, phone: String, openingHours: String) =
-    launchWrite("Agence ajoutée") { st ->
+    launchProtectedWrite(AppPermission.MANAGE_AGENCIES, "Agence ajoutée") { st ->
         pressingRepo.createAgency(st.activeTenantId, uid, st.memberUids, name, address, phone, openingHours)
     }
 
@@ -560,7 +613,7 @@ fun PressingViewModel.updateAgencyDetails(
     phone: String,
     openingHours: String,
     active: Boolean
-) = launchWrite("Agence mise à jour") { st ->
+) = launchProtectedWrite(AppPermission.MANAGE_AGENCIES, "Agence mise à jour") { st ->
     extRepo.updateAgencyDetails(
         tenantId = st.activeTenantId,
         uid = uid,
@@ -581,22 +634,30 @@ fun PressingViewModel.saveMembership(
     role: UserRole,
     agencyIds: List<String>,
     active: Boolean
-) = launchWrite("Accès collaborateur mis à jour") { st ->
-    pressingRepo.upsertMembershipAndMemberUids(
-        tenantId = st.activeTenantId,
-        actorUid = uid,
-        targetUid = targetUid,
-        displayName = displayName,
-        email = email,
-        role = role,
-        agencyIds = agencyIds,
-        active = active,
-        currentMemberUids = st.memberUids
-    )
+) {
+    val st = uiState.value
+    if (!requirePermission(AppPermission.MANAGE_STAFF_RBAC)) return
+    if (role !in RbacGuard.assignableRolesFor(st.currentRole)) {
+        _feedbackMessage.value = "Action bloquée : seul le Super-Admin peut attribuer le rôle ${role.labelFr}"
+        return
+    }
+    launchWrite("Accès collaborateur mis à jour") { current ->
+        pressingRepo.upsertMembershipAndMemberUids(
+            tenantId = current.activeTenantId,
+            actorUid = uid,
+            targetUid = targetUid,
+            displayName = displayName,
+            email = email,
+            role = role,
+            agencyIds = agencyIds,
+            active = active,
+            currentMemberUids = current.memberUids
+        )
+    }
 }
 
 fun PressingViewModel.createAccount(code: String, label: String, accountType: String) =
-    launchWrite("Compte SYSCOHADA ajouté") { st ->
+    launchProtectedWrite(AppPermission.POST_JOURNAL_ENTRY, "Compte SYSCOHADA ajouté") { st ->
         opsRepo.createAccount(st.activeTenantId, uid, st.memberUids, code, label, accountType)
     }
 
@@ -607,7 +668,7 @@ fun PressingViewModel.createStockItem(
     minThreshold: Double,
     unitCostXof: Long,
     expiryDateText: String
-) = launchWrite("Article stock ajouté") { st ->
+) = launchProtectedWrite(AppPermission.MANAGE_STOCK, "Article stock ajouté") { st ->
     opsRepo.createStockItem(
         tenantId = st.activeTenantId,
         agencyId = st.activeAgencyId,
@@ -623,12 +684,12 @@ fun PressingViewModel.createStockItem(
 }
 
 fun PressingViewModel.recordStockMovement(item: StockItem, delta: Double, reason: String) =
-    launchWrite("Mouvement de stock enregistré") { st ->
+    launchProtectedWrite(AppPermission.MANAGE_STOCK, "Mouvement de stock enregistré") { st ->
         opsRepo.recordStockMovement(st.activeTenantId, st.activeAgencyId, uid, st.memberUids, item, delta, reason)
     }
 
 fun PressingViewModel.adjustPhysicalInventory(item: StockItem, countedQty: Double, note: String) =
-    launchWrite("Inventaire ajusté pour ${item.name}") { st ->
+    launchProtectedWrite(AppPermission.MANAGE_STOCK, "Inventaire ajusté pour ${item.name}") { st ->
         extRepo.adjustStockCount(
             tenantId = st.activeTenantId,
             agencyId = st.activeAgencyId,
@@ -641,47 +702,57 @@ fun PressingViewModel.adjustPhysicalInventory(item: StockItem, countedQty: Doubl
     }
 
 fun PressingViewModel.createSupplier(name: String, phone: String, address: String) =
-    launchWrite("Fournisseur ajouté") { st ->
+    launchProtectedWrite(AppPermission.MANAGE_STOCK, "Fournisseur ajouté") { st ->
         opsRepo.createSupplier(st.activeTenantId, uid, st.memberUids, name, phone, address)
     }
 
 fun PressingViewModel.createPurchaseOrder(supplier: Supplier, summary: String, totalXof: Long) =
-    launchWrite("Bon de commande fournisseur créé") { st ->
+    launchProtectedWrite(AppPermission.MANAGE_STOCK, "Bon de commande fournisseur créé") { st ->
         opsRepo.createPurchaseOrder(st.activeTenantId, st.activeAgencyId, uid, st.memberUids, supplier, summary, totalXof)
     }
 
 fun PressingViewModel.receivePurchaseOrder(po: PurchaseOrder) =
-    launchWrite("Réception fournisseur confirmée") { st ->
+    launchProtectedWrite(AppPermission.MANAGE_STOCK, "Réception fournisseur confirmée") { st ->
         opsRepo.receivePurchaseOrder(st.activeTenantId, po)
     }
 
-fun PressingViewModel.createEmployee(name: String, phone: String, role: UserRole, schedule: String) =
-    launchWrite("Collaborateur ajouté") { st ->
-        opsRepo.createEmployee(st.activeTenantId, st.activeAgencyId, uid, st.memberUids, name, phone, role, schedule)
+fun PressingViewModel.createEmployee(name: String, phone: String, role: UserRole, schedule: String) {
+    val st = uiState.value
+    if (!requirePermission(AppPermission.MANAGE_STAFF_RBAC)) return
+    if (role !in RbacGuard.assignableRolesFor(st.currentRole)) {
+        _feedbackMessage.value = "Action bloquée : seul le Super-Admin peut attribuer le rôle ${role.labelFr}"
+        return
     }
+    launchWrite("Collaborateur ajouté") { current ->
+        opsRepo.createEmployee(current.activeTenantId, current.activeAgencyId, uid, current.memberUids, name, phone, role, schedule)
+    }
+}
 
 fun PressingViewModel.toggleEmployeePresence(employee: Employee, present: Boolean, timestampText: String) =
-    launchWrite(if (present) "Pointage entrée enregistré" else "Pointage sortie enregistré") { st ->
+    launchProtectedWrite(
+        AppPermission.MANAGE_STAFF_RBAC,
+        if (present) "Pointage entrée enregistré" else "Pointage sortie enregistré"
+    ) { st ->
         opsRepo.toggleEmployeePresence(st.activeTenantId, employee, present, timestampText)
     }
 
 fun PressingViewModel.createMachine(name: String, machineType: String, nextMaintenanceText: String) =
-    launchWrite("Machine ajoutée") { st ->
+    launchProtectedWrite(AppPermission.MANAGE_MACHINES, "Machine ajoutée") { st ->
         opsRepo.createMachine(st.activeTenantId, st.activeAgencyId, uid, st.memberUids, name, machineType, nextMaintenanceText)
     }
 
 fun PressingViewModel.updateMachineStatus(machine: Machine, status: MachineStatus, breakdownNote: String, costXof: Long) =
-    launchWrite("Statut machine mis à jour") { st ->
+    launchProtectedWrite(AppPermission.MANAGE_MACHINES, "Statut machine mis à jour") { st ->
         opsRepo.updateMachineStatus(st.activeTenantId, machine, status, breakdownNote, costXof)
     }
 
 fun PressingViewModel.createDelivery(order: Order, address: String, missionType: String, driverName: String, feeXof: Long) =
-    launchWrite("Mission livraison planifiée") { st ->
+    launchProtectedWrite(AppPermission.DELIVER_ORDER, "Mission livraison planifiée") { st ->
         opsRepo.createDelivery(st.activeTenantId, st.activeAgencyId, uid, st.memberUids, order, address, missionType, driverName, feeXof)
     }
 
 fun PressingViewModel.updateDeliveryStatus(delivery: Delivery, status: DeliveryStatus, proofNote: String, failureReason: String) =
-    launchWrite("Livraison mise à jour") { st ->
+    launchProtectedWrite(AppPermission.DELIVER_ORDER, "Livraison mise à jour") { st ->
         opsRepo.updateDeliveryStatus(st.activeTenantId, delivery, status, proofNote, failureReason)
     }
 
@@ -811,12 +882,12 @@ fun PressingViewModel.saveClientPortalNotifPrefs(orderNotifs: Boolean, promoNoti
 }
 
 fun PressingViewModel.seedDefaultSaasPlans() =
-    launchWrite("Formules 5 000 FCFA et 8 000 FCFA initialisées") {
+    launchProtectedWrite(AppPermission.MANAGE_SUPER_ADMIN, "Formules 5 000 FCFA et 8 000 FCFA initialisées") {
         saasRepo.seedDefaultPlansIfMissing(uid)
     }
 
 fun PressingViewModel.saveSaasPlan(plan: SaasSubscriptionPlan) =
-    launchWrite("Formule « ${plan.name} » enregistrée") {
+    launchProtectedWrite(AppPermission.MANAGE_SUPER_ADMIN, "Formule « ${plan.name} » enregistrée") {
         saasRepo.upsertSaasPlan(actorUid = uid, plan = plan)
     }
 
@@ -830,7 +901,8 @@ fun PressingViewModel.toggleSaasPlanFeature(
     } else {
         plan.enabledFeatures.filterNot { it == featureKey }
     }
-    launchWrite(
+    launchProtectedWrite(
+        AppPermission.MANAGE_SUPER_ADMIN,
         if (enabled) "Fonctionnalité activée sur ${plan.name}" else "Fonctionnalité désactivée sur ${plan.name}"
     ) {
         saasRepo.upsertSaasPlan(
@@ -856,7 +928,7 @@ fun PressingViewModel.addCustomFeatureToPlan(
     } else {
         plan.enabledFeatures
     }
-    launchWrite("Fonctionnalité « $cleanLabel » ajoutée à ${plan.name}") {
+    launchProtectedWrite(AppPermission.MANAGE_SUPER_ADMIN, "Fonctionnalité « $cleanLabel » ajoutée à ${plan.name}") {
         saasRepo.upsertSaasPlan(
             actorUid = uid,
             plan = plan.copy(
@@ -870,7 +942,7 @@ fun PressingViewModel.addCustomFeatureToPlan(
 fun PressingViewModel.removeCustomFeatureFromPlan(
     plan: SaasSubscriptionPlan,
     featureLabel: String
-) = launchWrite("Fonctionnalité « $featureLabel » retirée de ${plan.name}") {
+) = launchProtectedWrite(AppPermission.MANAGE_SUPER_ADMIN, "Fonctionnalité « $featureLabel » retirée de ${plan.name}") {
     saasRepo.upsertSaasPlan(
         actorUid = uid,
         plan = plan.copy(
@@ -881,7 +953,7 @@ fun PressingViewModel.removeCustomFeatureFromPlan(
 }
 
 fun PressingViewModel.applySaasPlanFeaturesToTenants(plan: SaasSubscriptionPlan) =
-    launchWrite("Fonctionnalités de ${plan.name} synchronisées sur les pressings abonnés") { st ->
+    launchProtectedWrite(AppPermission.MANAGE_SUPER_ADMIN, "Fonctionnalités de ${plan.name} synchronisées sur les pressings abonnés") { st ->
         saasRepo.applyPlanFeaturesToTenants(
             planCode = plan.code,
             enabledFeatures = plan.enabledFeatures,
@@ -894,7 +966,7 @@ fun PressingViewModel.updateTenantSaasSubscription(
     planCode: String,
     status: String,
     enabledModules: List<String>
-) = launchWrite("Abonnement du pressing mis à jour") {
+) = launchProtectedWrite(AppPermission.MANAGE_SUPER_ADMIN, "Abonnement du pressing mis à jour") {
     saasRepo.updateTenantSubscriptionAndStatus(
         tenantId = tenantId,
         subscriptionPlan = planCode,
@@ -902,4 +974,29 @@ fun PressingViewModel.updateTenantSaasSubscription(
         enabledModules = enabledModules
     )
 }
+
+fun PressingViewModel.saveRolePolicy(policy: RoleAccessPolicy) {
+    val role = policy.resolvedRole()
+    if (role == UserRole.SUPER_ADMIN) {
+        _feedbackMessage.value = "Les privilèges du Super-Admin sont immuables"
+        return
+    }
+    launchProtectedWrite(
+        AppPermission.MANAGE_SUPER_ADMIN,
+        "Droits RBAC mis à jour pour « ${role.labelFr} »"
+    ) {
+        saasRepo.upsertRolePolicy(actorUid = uid, policy = policy)
+    }
+}
+
+fun PressingViewModel.resetRolePolicyToDefault(role: UserRole) {
+    if (role == UserRole.SUPER_ADMIN) return
+    launchProtectedWrite(
+        AppPermission.MANAGE_SUPER_ADMIN,
+        "Profil « ${role.labelFr} » réinitialisé par défaut"
+    ) {
+        saasRepo.resetRolePolicyToDefault(actorUid = uid, role = role)
+    }
+}
+
 

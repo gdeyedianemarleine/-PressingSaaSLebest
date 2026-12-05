@@ -71,6 +71,7 @@ import com.example.core.model.formatXof
 import com.example.core.printer.BluetoothPrinterDevice
 import com.example.core.printer.ReceiptRenderData
 import com.example.core.printer.ThermalPrinterEngine
+import com.example.feature.catalog.GarmentPriceEditorDialog
 import com.example.ui.PressingAppUiState
 import com.example.ui.PressingViewModel
 import com.example.ui.confirmAllCatalog
@@ -161,7 +162,13 @@ fun CatalogScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            GarmentCatalogThumbnail(articleName = item.name, category = item.category, size = 56.dp)
+                            GarmentCatalogThumbnail(
+                                articleName = item.name,
+                                category = item.category,
+                                imageKey = item.imageKey,
+                                customPhotoUri = item.customPhotoUri,
+                                size = 56.dp
+                            )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
@@ -196,101 +203,30 @@ fun CatalogScreen(
 
     if (showCreate || editingItem != null) {
         val target = editingItem
-        var name by remember(target) { mutableStateOf(target?.name ?: "") }
-        var category by remember(target) { mutableStateOf(target?.category ?: "") }
-        var mode by remember(target) { mutableStateOf(target?.pricingMode ?: "PIECE") }
-        var wash by remember(target) { mutableStateOf(target?.washPriceXof?.toString() ?: "") }
-        var iron by remember(target) { mutableStateOf(target?.ironPriceXof?.toString() ?: "") }
-        var dry by remember(target) { mutableStateOf(target?.dryCleanPriceXof?.toString() ?: "") }
-        var express by remember(target) { mutableStateOf(target?.expressExtraXof?.toString() ?: "") }
-        var stain by remember(target) { mutableStateOf(target?.stainExtraXof?.toString() ?: "") }
-        var pro by remember(target) { mutableStateOf(target?.proPriceXof?.toString() ?: "") }
-        var active by remember(target) { mutableStateOf(target?.active ?: true) }
-
-        AlertDialog(
-            onDismissRequest = {
+        GarmentPriceEditorDialog(
+            existing = target,
+            onDismiss = {
                 showCreate = false
                 editingItem = null
             },
-            title = { Text(if (target == null) "Nouvel article" else "Modifier ${target.name}") },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Article *") }, singleLine = true)
-                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Catégorie") }, singleLine = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("PIECE", "KG", "FORFAIT").forEach { m ->
-                            FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m) })
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(
-                            value = wash, onValueChange = { wash = it.filter(Char::isDigit) },
-                            label = { Text("Lavage (F)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = iron, onValueChange = { iron = it.filter(Char::isDigit) },
-                            label = { Text("Repassage (F)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(
-                            value = dry, onValueChange = { dry = it.filter(Char::isDigit) },
-                            label = { Text("À sec (F)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = pro, onValueChange = { pro = it.filter(Char::isDigit) },
-                            label = { Text("Tarif Pro (F)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(
-                            value = express, onValueChange = { express = it.filter(Char::isDigit) },
-                            label = { Text("Express (F)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = stain, onValueChange = { stain = it.filter(Char::isDigit) },
-                            label = { Text("Détachage (F)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Actif dans le catalogue")
-                        Switch(checked = active, onCheckedChange = { active = it })
-                    }
-                }
-            },
-            confirmButton = {
-                Button(enabled = name.trim().isNotBlank(), onClick = {
-                    viewModel.saveCatalogItem(
-                        existing = target,
-                        name = name,
-                        category = category,
-                        pricingMode = mode,
-                        washPriceXof = wash.toLongOrNull() ?: 0L,
-                        ironPriceXof = iron.toLongOrNull() ?: 0L,
-                        dryCleanPriceXof = dry.toLongOrNull() ?: 0L,
-                        expressExtraXof = express.toLongOrNull() ?: 0L,
-                        stainExtraXof = stain.toLongOrNull() ?: 0L,
-                        proPriceXof = pro.toLongOrNull() ?: 0L,
-                        active = active
-                    )
-                    showCreate = false
-                    editingItem = null
-                }) { Text("Enregistrer") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showCreate = false
-                    editingItem = null
-                }) { Text("Annuler") }
+            onSaveWithVisual = { draft ->
+                viewModel.saveCatalogItem(
+                    existing = target,
+                    name = draft.name,
+                    category = draft.category,
+                    pricingMode = draft.pricingMode,
+                    washPriceXof = draft.washPriceXof,
+                    ironPriceXof = draft.ironPriceXof,
+                    dryCleanPriceXof = draft.dryCleanPriceXof,
+                    expressExtraXof = draft.expressExtraXof,
+                    stainExtraXof = draft.stainExtraXof,
+                    proPriceXof = draft.proPriceXof,
+                    active = draft.active,
+                    imageKey = draft.imageKey,
+                    customPhotoUri = draft.customPhotoUri
+                )
+                showCreate = false
+                editingItem = null
             }
         )
     }

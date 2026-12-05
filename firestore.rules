@@ -117,6 +117,20 @@ service cloud.firestore {
              (!( 'agencyIds' in data ) || (data.agencyIds is list && data.agencyIds.size() <= 20));
     }
 
+    function isValidUserLaundryOrder(data, userId) {
+      return !('id' in data) &&
+             data.userId is string && data.userId == userId &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             isValidOptStr(data, 'customerPhone', 40) &&
+             isValidOptStr(data, 'customerAddress', 250) &&
+             data.servicesSummary is string && data.servicesSummary.size() >= 1 && data.servicesSummary.size() <= 400 &&
+             data.serviceIds is list && data.serviceIds.size() >= 1 && data.serviceIds.size() <= 20 &&
+             data.serviceIds[0] is string &&
+             data.status in ['PENDING', 'IN_PROGRESS', 'READY', 'DELIVERED', 'CANCELLED'] &&
+             data.priceXof is int && data.priceXof >= 0 && data.priceXof <= 1000000000 &&
+             isValidOptStr(data, 'notes', 500);
+    }
+
     function isValidTenant(data) {
       return !('id' in data) &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
@@ -150,6 +164,18 @@ service cloud.firestore {
              data.enabledFeatures is list && data.enabledFeatures.size() <= 60 &&
              data.customFeatures is list && data.customFeatures.size() <= 40 &&
              data.active is bool &&
+             isValidOptStr(data, 'updatedBy', 128);
+    }
+
+    function isValidRoleAccessPolicy(data, roleId) {
+      return !('id' in data) &&
+             data.roleId is string && data.roleId == roleId && isValidRole(data.roleId) &&
+             data.enabled is bool &&
+             data.permissions is list && data.permissions.size() <= 40 &&
+             data.allowedModules is list && data.allowedModules.size() <= 30 &&
+             data.maxDiscountPercent is int && data.maxDiscountPercent >= 0 && data.maxDiscountPercent <= 100 &&
+             data.strictDashboardIsolation is bool &&
+             isValidOptStr(data, 'notes', 300) &&
              isValidOptStr(data, 'updatedBy', 128);
     }
 
@@ -204,6 +230,8 @@ service cloud.firestore {
              isValidOptInt(data, 'stainExtraXof', 0, 10000000) &&
              isValidOptInt(data, 'proPriceXof', 0, 10000000) &&
              (!( 'taxPercent' in data ) || (data.taxPercent is number && data.taxPercent >= 0 && data.taxPercent <= 50)) &&
+             isValidOptStr(data, 'imageKey', 80) &&
+             isValidOptStr(data, 'customPhotoUri', 500) &&
              data.active is bool &&
              data.version is int && data.version >= 1;
     }
@@ -493,6 +521,27 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['tenantName', 'active', 'agencyIds', 'updatedAt']);
         allow delete: if false;
       }
+
+      match /laundryOrders/{orderId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() && isValidId(userId) && isValidId(orderId) && request.auth.uid == userId &&
+                         isValidUserLaundryOrder(incoming(), userId) &&
+                         isValidCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll([
+                           'userId', 'customerName', 'servicesSummary', 'serviceIds',
+                           'status', 'priceXof', 'createdAt', 'updatedAt'
+                         ]);
+        allow update: if isSignedIn() && isValidId(userId) && isValidId(orderId) && request.auth.uid == userId &&
+                         isValidUserLaundryOrder(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidUpdateTimestamps(incoming(), existing()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'customerName', 'customerPhone', 'customerAddress',
+                           'servicesSummary', 'serviceIds', 'status', 'priceXof',
+                           'notes', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(orderId) && request.auth.uid == userId;
+      }
     }
 
     // 4b. SaaS Subscription Plans (managed exclusively by platform Super-Admin)
@@ -509,6 +558,23 @@ service cloud.firestore {
                          'name', 'monthlyPriceXof', 'billingCycle', 'description',
                          'maxAgencies', 'maxStaff', 'enabledFeatures', 'customFeatures',
                          'active', 'updatedBy', 'updatedAt'
+                       ]);
+      allow delete: if false;
+    }
+
+    // 4c. Strict Granular RBAC Role Policies (managed exclusively by platform Super-Admin)
+    match /saasRolePolicies/{roleId} {
+      allow get, list: if isSignedIn();
+      allow create: if isPlatformSuperAdmin() && isValidId(roleId) &&
+                       isValidRoleAccessPolicy(incoming(), roleId) &&
+                       isValidCreateTimestamps(incoming());
+      allow update: if isPlatformSuperAdmin() && isValidId(roleId) &&
+                       isValidRoleAccessPolicy(incoming(), roleId) &&
+                       incoming().roleId == existing().roleId &&
+                       isValidUpdateTimestamps(incoming(), existing()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'enabled', 'permissions', 'allowedModules', 'maxDiscountPercent',
+                         'strictDashboardIsolation', 'notes', 'updatedBy', 'updatedAt'
                        ]);
       allow delete: if false;
     }
@@ -562,6 +628,7 @@ service cloud.firestore {
         allow list: if isSignedIn() && (isPlatformSuperAdmin() || request.auth.uid in resource.data.memberUids);
         allow create: if isSignedIn() && isValidId(memberUid) &&
                          isValidMembership(incoming(), tenantId, memberUid) &&
+                         (incoming().roleId != 'SUPER_ADMIN' || isPlatformSuperAdmin()) &&
                          incoming().createdBy == request.auth.uid &&
                          isValidCreateTimestamps(incoming()) &&
                          (isTenantAdminOrOwner(tenantId) ||
@@ -571,6 +638,8 @@ service cloud.firestore {
         allow update: if isSignedIn() && isValidId(memberUid) &&
                          isValidMembership(incoming(), tenantId, memberUid) &&
                          isTenantAdminOrOwner(tenantId) &&
+                         (incoming().roleId != 'SUPER_ADMIN' || isPlatformSuperAdmin()) &&
+                         (existing().roleId != 'SUPER_ADMIN' || isPlatformSuperAdmin()) &&
                          incoming().tenantId == existing().tenantId &&
                          incoming().uid == existing().uid &&
                          incoming().createdBy == existing().createdBy &&
@@ -618,7 +687,7 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'name', 'category', 'pricingMode', 'washPriceXof', 'ironPriceXof',
                            'dryCleanPriceXof', 'expressExtraXof', 'stainExtraXof', 'proPriceXof',
-                           'taxPercent', 'active', 'version', 'updatedAt'
+                           'taxPercent', 'imageKey', 'customPhotoUri', 'active', 'version', 'updatedAt'
                          ]);
         allow delete: if false;
       }

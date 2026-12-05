@@ -1,8 +1,12 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -64,11 +68,17 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.R
 import com.example.core.database.LaundryOrdersRepository
 import com.example.core.database.PressingLocalDatabase
 import com.example.core.design.OfflineSyncBanner
 import com.example.core.design.PinLockOverlay
 import com.example.core.design.isNetworkOffline
+import com.example.core.design.yangoForwardEnter
+import com.example.core.design.yangoForwardExit
+import com.example.core.design.yangoPopEnter
+import com.example.core.design.yangoPopExit
+import com.example.core.model.RoleAccessPolicy
 import com.example.core.model.UserRole
 import com.example.core.navigation.AppNavigator
 import com.example.core.navigation.PressingRoute
@@ -76,6 +86,9 @@ import com.example.core.navigation.PressingRoutes
 import com.example.core.navigation.PrimaryNavDestination
 import com.example.core.navigation.ScreenGroup
 import com.example.core.navigation.ScreenId
+import com.example.core.network.FirestoreLaundryOrderCloudGateway
+import com.google.firebase.Firebase
+import com.google.firebase.firestore.firestore
 import com.example.feature.accounting.Group11AccountingRouter
 import com.example.feature.admin.Group17AdminRouter
 import com.example.feature.admin.MoreHubScreen
@@ -83,6 +96,7 @@ import com.example.feature.ai.Group16AiRouter
 import com.example.feature.auth.AccessDeniedScreen
 import com.example.feature.auth.Group01AuthSecurityRouter
 import com.example.feature.auth.OnboardingScreen
+import com.example.feature.auth.PressingYangoLoadingScreen
 import com.example.feature.auth.RegistrationDraft
 import com.example.feature.cash.Group10CashRouter
 import com.example.feature.catalog.Group05CatalogRouter
@@ -136,52 +150,80 @@ fun PressingAppRoot(
         darkTheme = darkTheme,
         reducedMotionOverride = localSettings.reducedMotionOverride
     ) {
-        if (state.isLoadingProfile) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-            return@PressingProTheme
+        val shellStage = when {
+            state.isLoadingProfile -> "LOADING"
+            state.activeTenantId.isBlank() && !state.isPlatformSuperAdmin -> "ONBOARDING"
+            state.profile?.biometricLockEnabled == true && !pinUnlocked -> "PIN_LOCK"
+            else -> "READY"
         }
-
-        if (state.activeTenantId.isBlank() && !state.isPlatformSuperAdmin) {
-            Scaffold(
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                contentWindowInsets = WindowInsets.safeDrawing
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    Box(modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()) {
-                        OnboardingScreen(
-                            busy = busy,
-                            userDisplayName = state.profile?.displayName?.takeIf { it.isNotBlank() } ?: userDisplayName,
-                            initialCompanyName = initialRegistrationDraft?.companyName.orEmpty(),
-                            initialPhone = initialRegistrationDraft?.phone.orEmpty(),
-                            onSignOut = onSignOut,
-                            onCreatePressing = { c, a, addr, ph, tax, pref, delay, conf ->
-                                viewModel.createTenantOnboarding(c, a, addr, ph, tax, pref, delay, conf)
-                            }
+        val stageAnimMs = pressingAnimDurationMs(240)
+        AnimatedContent(
+            targetState = shellStage,
+            transitionSpec = {
+                if (stageAnimMs <= 0) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    (fadeIn(tween(stageAnimMs, easing = FastOutSlowInEasing)) +
+                        scaleIn(tween(stageAnimMs, easing = FastOutSlowInEasing), initialScale = 0.98f)) togetherWith
+                        fadeOut(tween((stageAnimMs * 0.75f).toInt()))
+                }
+            },
+            label = "pressing_app_root_stage"
+        ) { stage ->
+            when (stage) {
+                "LOADING" -> {
+                    PressingYangoLoadingScreen(
+                        title = "Pressing Pro",
+                        statusSteps = listOf(
+                            "Chargement de votre espace pressing…",
+                            "Synchronisation de vos commandes…",
+                            "Vérification des rôles et agences…",
+                            "Préparation du tableau de bord…"
                         )
+                    )
+                }
+
+                "ONBOARDING" -> {
+                    Scaffold(
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        contentWindowInsets = WindowInsets.safeDrawing
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(innerPadding),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            Box(modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()) {
+                                OnboardingScreen(
+                                    busy = busy,
+                                    userDisplayName = state.profile?.displayName?.takeIf { it.isNotBlank() } ?: userDisplayName,
+                                    initialCompanyName = initialRegistrationDraft?.companyName.orEmpty(),
+                                    initialPhone = initialRegistrationDraft?.phone.orEmpty(),
+                                    onSignOut = onSignOut,
+                                    onCreatePressing = { c, a, addr, ph, tax, pref, delay, conf ->
+                                        viewModel.createTenantOnboarding(c, a, addr, ph, tax, pref, delay, conf)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
+
+                "PIN_LOCK" -> {
+                    PinLockOverlay(onUnlocked = { viewModel.setPinUnlocked(true) })
+                }
+
+                else -> {
+                    PressingAuthenticatedShell(
+                        state = state,
+                        viewModel = viewModel,
+                        ordersViewModel = ordersViewModel,
+                        darkTheme = darkTheme,
+                        snackbarHostState = snackbarHostState,
+                        onSignOut = onSignOut
+                    )
+                }
             }
-            return@PressingProTheme
         }
-
-        if (state.profile?.biometricLockEnabled == true && !pinUnlocked) {
-            PinLockOverlay(onUnlocked = { viewModel.setPinUnlocked(true) })
-            return@PressingProTheme
-        }
-
-        PressingAuthenticatedShell(
-            state = state,
-            viewModel = viewModel,
-            ordersViewModel = ordersViewModel,
-            darkTheme = darkTheme,
-            snackbarHostState = snackbarHostState,
-            onSignOut = onSignOut
-        )
     }
 }
 
@@ -197,10 +239,18 @@ private fun PressingAuthenticatedShell(
     val context = LocalContext.current
     val snackbarScope = rememberCoroutineScope()
     val resolvedOrdersViewModel: OrdersViewModel = ordersViewModel ?: viewModel(
+        key = "orders_${state.profile?.uid.orEmpty()}",
         factory = viewModelFactory {
             initializer {
                 val localDb = PressingLocalDatabase.getInstance(context.applicationContext)
-                OrdersViewModel(LaundryOrdersRepository(localDb.laundryOrderDao()))
+                val dbId = context.getString(R.string.firestore_database_id)
+                val cloudGateway = FirestoreLaundryOrderCloudGateway(Firebase.firestore(dbId))
+                OrdersViewModel(
+                    repository = LaundryOrdersRepository(localDb.laundryOrderDao(), cloudGateway),
+                    currentUserId = state.profile?.uid.orEmpty(),
+                    userDisplayName = state.profile?.displayName.orEmpty(),
+                    userEmail = state.profile?.email.orEmpty()
+                )
             }
         }
     )
@@ -223,8 +273,12 @@ private fun PressingAuthenticatedShell(
         else -> ScreenId.fromCode(backStackEntry?.arguments?.getString("screenId")) ?: dashboardScreen
     }
 
-    val primaryDests = remember(state.currentRole) {
-        PressingRoutes.primaryDestinationsFor(state.currentRole)
+    val primaryDests = remember(state.currentRole, state.saasAdmin.rolePolicies, state.effectiveTenantModules) {
+        PressingRoutes.primaryDestinationsFor(
+            role = state.currentRole,
+            rolePolicies = state.saasAdmin.rolePolicies,
+            enabledTenantModules = state.effectiveTenantModules
+        )
     }
 
     val selectedNavKey = when (routePattern) {
@@ -235,6 +289,17 @@ private fun PressingAuthenticatedShell(
             ScreenId.E052, ScreenId.E149 -> "orders"
             ScreenId.E054 -> "new_order"
             ScreenId.E081 -> "workshop"
+            ScreenId.E103 -> "cash"
+            ScreenId.E113 -> "accounting"
+            ScreenId.E140 -> "reports"
+            ScreenId.E163 -> "audit"
+            ScreenId.E125 -> "inventory"
+            ScreenId.E130 -> "purchases"
+            ScreenId.E099 -> "deliveries"
+            ScreenId.E088 -> "quality"
+            ScreenId.E138 -> "machines"
+            ScreenId.E082 -> "sorting"
+            ScreenId.E087 -> "ironing"
             else -> null
         }
     }
@@ -259,7 +324,7 @@ private fun PressingAuthenticatedShell(
         state.workflow.localPhotos.count { it.uploadState == "ERROR" }
 
     val isSelfContainedChrome = currentScreenId == ScreenId.E003
-    val transitionMs = pressingAnimDurationMs(180)
+    val transitionMs = pressingAnimDurationMs(240)
     PressingAdaptiveChrome(
         showTopBar = !isPrimaryScreen && !isSelfContainedChrome,
         showBottomNav = !isSelfContainedChrome,
@@ -283,10 +348,10 @@ private fun PressingAuthenticatedShell(
         NavHost(
             navController = navController,
             startDestination = startDestination,
-            enterTransition = { fadeIn(animationSpec = tween(transitionMs)) },
-            exitTransition = { fadeOut(animationSpec = tween(transitionMs)) },
-            popEnterTransition = { fadeIn(animationSpec = tween(transitionMs)) },
-            popExitTransition = { fadeOut(animationSpec = tween(transitionMs)) },
+            enterTransition = { yangoForwardEnter(transitionMs) },
+            exitTransition = { yangoForwardExit(transitionMs) },
+            popEnterTransition = { yangoPopEnter(transitionMs) },
+            popExitTransition = { yangoPopExit(transitionMs) },
             modifier = Modifier.fillMaxSize()
         ) {
             composable(
@@ -313,6 +378,8 @@ private fun PressingAuthenticatedShell(
                 ScreenAuthorizationGate(
                     role = state.currentRole,
                     screenId = targetScreen,
+                    rolePolicies = state.saasAdmin.rolePolicies,
+                    enabledTenantModules = state.effectiveTenantModules,
                     onBackHome = { navigator.home() }
                 ) {
                     ScreenGroupDispatcher(
@@ -359,13 +426,15 @@ private fun PressingAuthenticatedShell(
 fun ScreenAuthorizationGate(
     role: UserRole,
     screenId: ScreenId,
+    rolePolicies: Map<UserRole, RoleAccessPolicy> = emptyMap(),
+    enabledTenantModules: List<String> = emptyList(),
     onBackHome: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    if (!PressingRoutes.isAuthorizedForScreen(role, screenId)) {
+    if (!PressingRoutes.isAuthorizedForScreen(role, screenId, rolePolicies, enabledTenantModules)) {
         AccessDeniedScreen(
             screenTitle = screenId.titleFr,
-            requiredRoleHint = "Accès restreint pour le rôle ${role.labelFr}.",
+            requiredRoleHint = PressingRoutes.denialReasonForScreen(role, screenId, rolePolicies, enabledTenantModules),
             onBackHome = onBackHome
         )
     } else {
@@ -554,7 +623,13 @@ private fun ScreenGroupDispatcher(
     when (screenId.group) {
         ScreenGroup.G01_AUTH -> Group01AuthSecurityRouter(screenId, state, viewModel, navigator, onSignOut)
         ScreenGroup.G02_COMPANY -> Group02CompanyAgenciesRouter(screenId, entityId, state, viewModel, navigator)
-        ScreenGroup.G03_DASHBOARDS -> Group03DashboardRouter(screenId, state, viewModel, navigator) { ord ->
+        ScreenGroup.G03_DASHBOARDS -> Group03DashboardRouter(
+            screenId = screenId,
+            state = state,
+            viewModel = viewModel,
+            navigator = navigator,
+            previewRoleArg = entityId
+        ) { ord ->
             navigator.openScreen(ScreenId.E065, ord.id)
         }
         ScreenGroup.G04_CUSTOMERS -> Group04CustomersRouter(screenId, entityId, state, viewModel, navigator)

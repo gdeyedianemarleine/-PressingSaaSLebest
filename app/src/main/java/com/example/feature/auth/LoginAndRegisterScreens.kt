@@ -65,9 +65,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -99,7 +103,6 @@ fun LoginScreenE001(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(AuthBrandTokens.Pale)
-                .then(if (!isWide) Modifier.statusBarsPadding() else Modifier)
         ) {
             Image(
                 painter = painterResource(R.drawable.login_hero_1796290035330),
@@ -166,30 +169,40 @@ fun LoginScreenE001(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Checkbox(
-                    checked = rememberMe,
-                    onCheckedChange = { rememberMe = it },
-                    enabled = !isLoading,
-                    colors = CheckboxDefaults.colors(checkedColor = AuthBrandTokens.Blue)
-                )
-                Text(
-                    text = "Se souvenir de moi",
-                    fontSize = 13.sp,
-                    color = AuthBrandTokens.Navy
-                )
-                Spacer(Modifier.weight(1f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Checkbox(
+                        checked = rememberMe,
+                        onCheckedChange = { rememberMe = it },
+                        enabled = !isLoading,
+                        colors = CheckboxDefaults.colors(checkedColor = AuthBrandTokens.Blue)
+                    )
+                    Text(
+                        text = "Se souvenir de moi",
+                        fontSize = 13.sp,
+                        color = AuthBrandTokens.Navy,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 TextButton(
                     onClick = { showResetDialog = true },
                     enabled = !isLoading,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text(
                         text = "Mot de passe oublié ?",
                         fontSize = 13.sp,
                         color = AuthBrandTokens.Blue,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -385,7 +398,6 @@ fun RegistrationScreenE002(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(AuthBrandTokens.Pale)
-                .then(if (!isWide) Modifier.statusBarsPadding() else Modifier)
         ) {
             Image(
                 painter = painterResource(R.drawable.register_hero_1796290036219),
@@ -521,7 +533,7 @@ fun RegistrationScreenE002(
                         modifier = Modifier.height(56.dp),
                         shape = AuthBrandTokens.FieldShape,
                         border = BorderStroke(1.dp, AuthBrandTokens.Border),
-                        contentPadding = PaddingValues(horizontal = 10.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Text(
                             text = when (countryCode) {
@@ -532,13 +544,14 @@ fun RegistrationScreenE002(
                             },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = AuthBrandTokens.Navy
+                            color = AuthBrandTokens.Navy,
+                            maxLines = 1
                         )
                         Icon(
                             imageVector = Icons.Outlined.ArrowDropDown,
                             contentDescription = "Choisir l'indicatif pays",
                             tint = AuthBrandTokens.Navy,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                     DropdownMenu(
@@ -569,7 +582,7 @@ fun RegistrationScreenE002(
                             validation = validation.copy(phoneError = null)
                             showEmailProviderNotice = false
                         },
-                        placeholder = "Numéro de téléphone",
+                        placeholder = "Téléphone",
                         icon = Icons.Outlined.Phone,
                         keyboardType = KeyboardType.Phone,
                         errorText = validation.phoneError,
@@ -586,7 +599,8 @@ fun RegistrationScreenE002(
                     validation = validation.copy(passwordError = null, confirmPasswordError = null)
                     showEmailProviderNotice = false
                 },
-                placeholder = "Mot de passe (8+ car., majuscule, chiffre)",
+                placeholder = "Mot de passe *",
+                helperText = "8+ caractères, 1 majuscule et 1 chiffre",
                 icon = Icons.Outlined.Lock,
                 isPassword = true,
                 passwordVisible = passwordVisible,
@@ -643,7 +657,7 @@ fun RegistrationScreenE002(
             )
 
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Checkbox(
@@ -656,20 +670,26 @@ fun RegistrationScreenE002(
                     colors = CheckboxDefaults.colors(checkedColor = AuthBrandTokens.Blue),
                     modifier = Modifier.testTag("register_terms_checkbox")
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "J'accepte les conditions d'utilisation et la",
-                        fontSize = 13.sp,
-                        color = AuthBrandTokens.Navy
-                    )
-                    Text(
-                        text = "Politique de confidentialité",
-                        color = AuthBrandTokens.Blue,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        modifier = Modifier.clickable { showLegalDialog = true }
-                    )
-                }
+                Text(
+                    text = buildAnnotatedString {
+                        append("J'accepte les conditions d'utilisation et la ")
+                        withStyle(
+                            SpanStyle(
+                                color = AuthBrandTokens.Blue,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        ) {
+                            append("Politique de confidentialité")
+                        }
+                    },
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = AuthBrandTokens.Navy,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 10.dp)
+                        .clickable { showLegalDialog = true }
+                )
             }
 
             val shownError = companyOrInviteError ?: validation.firstError ?: errorMessage
@@ -717,15 +737,19 @@ fun RegistrationScreenE002(
                 enabled = !isLoading,
                 shape = AuthBrandTokens.FieldShape,
                 border = BorderStroke(1.2.dp, AuthBrandTokens.Border),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
+                    .defaultMinSize(minHeight = 52.dp)
                     .testTag("register_email_submit_button")
             ) {
                 Text(
                     text = "Valider avec e-mail et mot de passe",
                     color = AuthBrandTokens.Navy,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2
                 )
             }
 
@@ -827,8 +851,9 @@ private fun AuthAdaptiveScrollContainer(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.White)
-                    .verticalScroll(rememberScrollState())
+                    .statusBarsPadding()
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
             ) {
                 content(false)
             }

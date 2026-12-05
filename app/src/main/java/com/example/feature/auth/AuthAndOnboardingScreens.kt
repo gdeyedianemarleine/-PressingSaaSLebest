@@ -1,8 +1,8 @@
 package com.example.feature.auth
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
+import com.example.core.design.yangoContentTransform
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -112,9 +112,12 @@ fun AuthScreen(
                 .padding(innerPadding)
                 .imePadding()
         ) {
-            Crossfade(
+            AnimatedContent(
                 targetState = mode,
-                animationSpec = tween(animMs),
+                transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    yangoContentTransform(forward = forward, durationMs = animMs)
+                },
                 label = "auth_screen_transition"
             ) { activeMode ->
                 when (activeMode) {

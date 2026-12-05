@@ -16,12 +16,18 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.database.LaundryOrderEntity
 import com.example.core.database.LaundryOrderStatus
+import com.example.core.database.LaundryOrderSyncState
 import com.example.core.database.LaundryOrdersRepository
 import com.example.core.database.PressingLocalDatabase
 import com.example.core.model.formatXof
+import com.example.core.network.CloudLaundryOrder
+import com.example.core.network.LaundryOrderCloudGateway
 import com.example.feature.services.LaundryServicesOrderScreen
 import com.example.feature.services.OrdersViewModel
 import com.example.ui.theme.PressingProTheme
+import com.google.firebase.Timestamp
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -175,6 +181,123 @@ class LaundryServicesOrdersRoomTest {
         assertEquals(
             LaundryOrderStatus.IN_PROGRESS.name,
             viewModel.uiState.value.allOrders.first().status
+        )
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `signed-in Google user syncs created orders to cloud and receives cross-device updates`() {
+        val fakeCloudFlow = MutableStateFlow<List<CloudLaundryOrder>>(emptyList())
+        val updatedStatuses = mutableListOf<Pair<String, LaundryOrderStatus>>()
+        val deletedCloudIds = mutableListOf<String>()
+
+        val fakeGateway = object : LaundryOrderCloudGateway {
+            override fun observeUserOrders(userId: String): Flow<List<CloudLaundryOrder>> = fakeCloudFlow
+
+            override suspend fun createCloudOrder(
+                userId: String,
+                cloudId: String,
+                entity: LaundryOrderEntity
+            ): Result<Unit> {
+                val created = CloudLaundryOrder(
+                    id = cloudId,
+                    userId = userId,
+                    customerName = entity.customerName,
+                    customerPhone = entity.customerPhone,
+                    customerAddress = entity.customerAddress,
+                    servicesSummary = entity.servicesSummary,
+                    serviceIds = entity.serviceIdsCsv.split(",").filter { it.isNotBlank() },
+                    status = entity.status,
+                    priceXof = entity.priceXof,
+                    notes = entity.notes,
+                    createdAt = Timestamp.now(),
+                    updatedAt = Timestamp.now()
+                )
+                fakeCloudFlow.value = listOf(created) + fakeCloudFlow.value.filterNot { it.id == cloudId }
+                return Result.success(Unit)
+            }
+
+            override suspend fun updateCloudOrderStatus(
+                userId: String,
+                cloudId: String,
+                status: LaundryOrderStatus
+            ): Result<Unit> {
+                updatedStatuses += cloudId to status
+                fakeCloudFlow.value = fakeCloudFlow.value.map { item ->
+                    if (item.id == cloudId) item.copy(status = status.name, updatedAt = Timestamp.now()) else item
+                }
+                return Result.success(Unit)
+            }
+
+            override suspend fun deleteCloudOrder(userId: String, cloudId: String): Result<Unit> {
+                deletedCloudIds += cloudId
+                fakeCloudFlow.value = fakeCloudFlow.value.filterNot { it.id == cloudId }
+                return Result.success(Unit)
+            }
+        }
+
+        val cloudRepo = LaundryOrdersRepository(db.laundryOrderDao(), fakeGateway)
+        val viewModel = OrdersViewModel(
+            repository = cloudRepo,
+            currentUserId = "google_user_alice",
+            userDisplayName = "Alice Koné",
+            userEmail = "alice@pressing.ci"
+        )
+
+        composeRule.setContent {
+            PressingProTheme(darkTheme = false, reducedMotionOverride = true) {
+                LaundryServicesOrderScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Verify signed-in cloud sync status card and manual Sync button
+        composeRule.onNodeWithTag("cloud_sync_status_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("sync_orders_now_button").assertIsDisplayed()
+
+        // Simulate an order created on another device arriving via Firestore snapshot
+        fakeCloudFlow.value = listOf(
+            CloudLaundryOrder(
+                id = "lo_from_second_device",
+                userId = "google_user_alice",
+                customerName = "Bamba Issa",
+                customerPhone = "+225 05 99 88 77",
+                servicesSummary = "Nettoyage à sec • Repassage",
+                serviceIds = listOf("dry_cleaning", "ironing"),
+                status = LaundryOrderStatus.READY.name,
+                priceXof = 4000L,
+                createdAt = Timestamp.now(),
+                updatedAt = Timestamp.now()
+            )
+        )
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.allOrders.any { it.cloudId == "lo_from_second_device" }
+        }
+        composeRule.waitForIdle()
+
+        val syncedRemote = viewModel.uiState.value.allOrders.first { it.cloudId == "lo_from_second_device" }
+        assertEquals("Bamba Issa", syncedRemote.customerName)
+        assertEquals(LaundryOrderSyncState.SYNCED.name, syncedRemote.syncState)
+        assertEquals(4000L, syncedRemote.priceXof)
+
+        // Advance status and verify cloud gateway receives update
+        viewModel.advanceOrderStatus(syncedRemote)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            updatedStatuses.any { it.first == "lo_from_second_device" && it.second == LaundryOrderStatus.DELIVERED }
+        }
+
+        // Delete synced order and verify deletion propagates to cloud
+        viewModel.deleteOrder(syncedRemote.id)
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            "lo_from_second_device" in deletedCloudIds
+        }
+        composeRule.waitForIdle()
+        assertEquals(
+            "Expected empty orders after delete; deletedCloudIds=$deletedCloudIds, remaining=${viewModel.uiState.value.allOrders}",
+            emptyList<LaundryOrderEntity>(),
+            viewModel.uiState.value.allOrders
         )
     }
 }

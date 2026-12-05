@@ -1,5 +1,9 @@
 package com.example.feature.catalog
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,7 +27,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Discount
 import androidx.compose.material.icons.filled.Edit
@@ -39,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.design.EmptyStateView
 import com.example.core.design.GarmentCatalogThumbnail
+import com.example.core.design.GarmentGalleryRegistry
 import com.example.core.design.PressingTextField
 import com.example.core.design.SectionHeader
 import com.example.core.design.StatusChip
@@ -68,23 +79,44 @@ import com.example.core.model.formatXof
 import com.example.core.navigation.AppNavigator
 import com.example.core.navigation.ScreenId
 import com.example.core.network.OrderLineDraftInput
-import com.example.core.security.RbacGuard
 import com.example.feature.more.CatalogScreen
 import com.example.ui.PressingAppUiState
 import com.example.ui.PressingViewModel
 import com.example.ui.convertQuoteToOrder
 import com.example.ui.createQuoteOrder
 import com.example.ui.saveCatalogItem
+import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TurquoiseTealAccessible
 import com.example.ui.theme.WarningAmber
+
+data class GarmentDraftSubmission(
+    val name: String,
+    val category: String,
+    val pricingMode: String,
+    val washPriceXof: Long,
+    val ironPriceXof: Long,
+    val dryCleanPriceXof: Long,
+    val expressExtraXof: Long,
+    val stainExtraXof: Long,
+    val proPriceXof: Long,
+    val active: Boolean,
+    val imageKey: String = "",
+    val customPhotoUri: String = ""
+)
 
 private val SuggestedGarmentCategories = listOf(
     "Hauts",
     "Bas",
     "Costumes",
+    "Robes",
     "Traditionnel",
     "Maison & Linge",
+    "Sport",
+    "Enfants",
+    "Chaussures & Sacs",
+    "Accessoires",
+    "Tenues Pro",
     "Spécial"
 )
 
@@ -107,6 +139,23 @@ fun Group05CatalogRouter(
             onCreatePressing = { navigator.openScreen(ScreenId.E015) },
             onSaveGarment = { existing, name, cat, mode, wash, iron, dry, express, stain, pro, active ->
                 viewModel.saveCatalogItem(existing, name, cat, mode, wash, iron, dry, express, stain, pro, active)
+            },
+            onSaveGarmentVisual = { existing, draft ->
+                viewModel.saveCatalogItem(
+                    existing = existing,
+                    name = draft.name,
+                    category = draft.category,
+                    pricingMode = draft.pricingMode,
+                    washPriceXof = draft.washPriceXof,
+                    ironPriceXof = draft.ironPriceXof,
+                    dryCleanPriceXof = draft.dryCleanPriceXof,
+                    expressExtraXof = draft.expressExtraXof,
+                    stainExtraXof = draft.stainExtraXof,
+                    proPriceXof = draft.proPriceXof,
+                    active = draft.active,
+                    imageKey = draft.imageKey,
+                    customPhotoUri = draft.customPhotoUri
+                )
             }
         )
         ScreenId.E047 -> CatalogCategoriesScreen(state, navigator)
@@ -139,7 +188,8 @@ fun CatalogServicesHubScreen(
         stainExtraXof: Long,
         proPriceXof: Long,
         active: Boolean
-    ) -> Unit
+    ) -> Unit,
+    onSaveGarmentVisual: ((CatalogItem?, GarmentDraftSubmission) -> Unit)? = null
 ) {
     val hasActiveTenant = state.activeTenantId.isNotBlank() || state.core.tenant != null || state.core.catalogItems.isNotEmpty()
     val canManage = state.can(AppPermission.MANAGE_CATALOG) && hasActiveTenant
@@ -298,7 +348,13 @@ fun CatalogServicesHubScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    GarmentCatalogThumbnail(articleName = item.name, category = item.category, size = 56.dp)
+                                    GarmentCatalogThumbnail(
+                                        articleName = item.name,
+                                        category = item.category,
+                                        imageKey = item.imageKey,
+                                        customPhotoUri = item.customPhotoUri,
+                                        size = 56.dp
+                                    )
                                     Column(Modifier.weight(1f)) {
                                         Text(
                                             text = item.name,
@@ -359,8 +415,16 @@ fun CatalogServicesHubScreen(
             existing = null,
             onDismiss = { showCreateDialog = false },
             onSave = { name, cat, mode, wash, iron, dry, express, stain, pro, active ->
-                onSaveGarment(null, name, cat, mode, wash, iron, dry, express, stain, pro, active)
+                if (onSaveGarmentVisual == null) {
+                    onSaveGarment(null, name, cat, mode, wash, iron, dry, express, stain, pro, active)
+                }
                 showCreateDialog = false
+            },
+            onSaveWithVisual = onSaveGarmentVisual?.let { visualCb ->
+                { draft ->
+                    visualCb(null, draft)
+                    showCreateDialog = false
+                }
             }
         )
     }
@@ -370,10 +434,121 @@ fun CatalogServicesHubScreen(
             existing = item,
             onDismiss = { editingItem = null },
             onSave = { name, cat, mode, wash, iron, dry, express, stain, pro, active ->
-                onSaveGarment(item, name, cat, mode, wash, iron, dry, express, stain, pro, active)
+                if (onSaveGarmentVisual == null) {
+                    onSaveGarment(item, name, cat, mode, wash, iron, dry, express, stain, pro, active)
+                }
                 editingItem = null
+            },
+            onSaveWithVisual = onSaveGarmentVisual?.let { visualCb ->
+                { draft ->
+                    visualCb(item, draft)
+                    editingItem = null
+                }
             }
         )
+    }
+}
+
+@Composable
+fun GarmentVisualSelectionCard(
+    articleName: String,
+    category: String,
+    selectedImageKey: String,
+    customPhotoUri: String,
+    onOpenGallery: () -> Unit,
+    onPickDevicePhoto: () -> Unit,
+    onClearCustomPhoto: () -> Unit
+) {
+    val selectedAsset = remember(selectedImageKey) { GarmentGalleryRegistry.byId(selectedImageKey) }
+    val statusText = when {
+        customPhotoUri.isNotBlank() -> "Photo personnelle importée"
+        selectedAsset != null -> "${selectedAsset.labelFr} (${selectedAsset.category.labelFr})"
+        else -> "Aperçu automatique • ${GarmentGalleryRegistry.allAssets.size} modèles disponibles"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("garment_visual_selection_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                GarmentCatalogThumbnail(
+                    articleName = articleName.ifBlank { "Vêtement" },
+                    category = category,
+                    imageKey = selectedImageKey,
+                    customPhotoUri = customPhotoUri,
+                    size = 70.dp,
+                    cornerRadius = 14.dp,
+                    modifier = Modifier.testTag("garment_editor_image_preview")
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Visuel du vêtement",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenGallery,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("garment_open_gallery_button")
+                ) {
+                    Icon(Icons.Filled.Collections, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Galerie (${GarmentGalleryRegistry.allAssets.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = onPickDevicePhoto,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("garment_pick_photo_button")
+                ) {
+                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Photo tél.", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (customPhotoUri.isNotBlank()) {
+                TextButton(
+                    onClick = onClearCustomPhoto,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("garment_clear_photo_button")
+                ) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Retirer la photo personnelle")
+                }
+            }
+        }
     }
 }
 
@@ -392,8 +567,10 @@ fun GarmentPriceEditorForm(
         proPriceXof: Long,
         active: Boolean
     ) -> Unit,
-    onCancel: (() -> Unit)? = null
+    onCancel: (() -> Unit)? = null,
+    onSaveWithVisual: ((GarmentDraftSubmission) -> Unit)? = null
 ) {
+    val context = LocalContext.current
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var category by remember(existing) { mutableStateOf(existing?.category?.ifBlank { "Hauts" } ?: "Hauts") }
     var pricingMode by remember(existing) { mutableStateOf(existing?.pricingMode ?: "PIECE") }
@@ -404,6 +581,20 @@ fun GarmentPriceEditorForm(
     var express by remember(existing) { mutableStateOf(existing?.expressExtraXof?.toString() ?: "200") }
     var stain by remember(existing) { mutableStateOf(existing?.stainExtraXof?.toString() ?: "200") }
     var active by remember(existing) { mutableStateOf(existing?.active ?: true) }
+    var imageKey by remember(existing) { mutableStateOf(existing?.imageKey.orEmpty()) }
+    var customPhotoUri by remember(existing) { mutableStateOf(existing?.customPhotoUri.orEmpty()) }
+    var showGalleryPicker by remember { mutableStateOf(false) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val savedPath = copyPickedPhotoToAppStorage(context, uri)
+            if (!savedPath.isNullOrBlank()) {
+                customPhotoUri = savedPath
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -411,6 +602,19 @@ fun GarmentPriceEditorForm(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        GarmentVisualSelectionCard(
+            articleName = name,
+            category = category,
+            selectedImageKey = imageKey,
+            customPhotoUri = customPhotoUri,
+            onOpenGallery = { showGalleryPicker = true },
+            onPickDevicePhoto = {
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onClearCustomPhoto = { customPhotoUri = "" }
+        )
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
@@ -552,17 +756,32 @@ fun GarmentPriceEditorForm(
             Button(
                 enabled = name.trim().isNotBlank(),
                 onClick = {
+                    val submission = GarmentDraftSubmission(
+                        name = name.trim(),
+                        category = category.trim().ifBlank { "Vêtements" },
+                        pricingMode = pricingMode,
+                        washPriceXof = wash.toLongOrNull() ?: 0L,
+                        ironPriceXof = iron.toLongOrNull() ?: 0L,
+                        dryCleanPriceXof = dry.toLongOrNull() ?: 0L,
+                        expressExtraXof = express.toLongOrNull() ?: 0L,
+                        stainExtraXof = stain.toLongOrNull() ?: 0L,
+                        proPriceXof = pro.toLongOrNull() ?: 0L,
+                        active = active,
+                        imageKey = imageKey,
+                        customPhotoUri = customPhotoUri
+                    )
+                    onSaveWithVisual?.invoke(submission)
                     onSave(
-                        name.trim(),
-                        category.trim().ifBlank { "Vêtements" },
-                        pricingMode,
-                        wash.toLongOrNull() ?: 0L,
-                        iron.toLongOrNull() ?: 0L,
-                        dry.toLongOrNull() ?: 0L,
-                        express.toLongOrNull() ?: 0L,
-                        stain.toLongOrNull() ?: 0L,
-                        pro.toLongOrNull() ?: 0L,
-                        active
+                        submission.name,
+                        submission.category,
+                        submission.pricingMode,
+                        submission.washPriceXof,
+                        submission.ironPriceXof,
+                        submission.dryCleanPriceXof,
+                        submission.expressExtraXof,
+                        submission.stainExtraXof,
+                        submission.proPriceXof,
+                        submission.active
                     )
                 },
                 modifier = Modifier
@@ -573,6 +792,33 @@ fun GarmentPriceEditorForm(
                 Text("Enregistrer")
             }
         }
+    }
+
+    if (showGalleryPicker) {
+        GarmentGalleryPickerDialog(
+            selectedImageKey = imageKey,
+            onSelectAsset = { asset ->
+                imageKey = asset.id
+                customPhotoUri = ""
+                if (name.isBlank()) {
+                    name = asset.labelFr
+                }
+                if (existing == null) {
+                    category = asset.category.defaultCatalogCategory
+                    if (wash.isBlank()) {
+                        wash = asset.suggestedWashPriceXof.toString()
+                    }
+                }
+                showGalleryPicker = false
+            },
+            onPickDevicePhoto = {
+                showGalleryPicker = false
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onDismiss = { showGalleryPicker = false }
+        )
     }
 }
 
@@ -591,7 +837,8 @@ fun GarmentPriceEditorDialog(
         stainExtraXof: Long,
         proPriceXof: Long,
         active: Boolean
-    ) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onSaveWithVisual: ((GarmentDraftSubmission) -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -605,7 +852,8 @@ fun GarmentPriceEditorDialog(
             GarmentPriceEditorForm(
                 existing = existing,
                 onSave = onSave,
-                onCancel = onDismiss
+                onCancel = onDismiss,
+                onSaveWithVisual = onSaveWithVisual
             )
         },
         confirmButton = {}
@@ -639,7 +887,13 @@ private fun CatalogCategoriesScreen(state: PressingAppUiState, navigator: AppNav
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GarmentCatalogThumbnail(articleName = item.name, category = item.category, size = 48.dp)
+                        GarmentCatalogThumbnail(
+                            articleName = item.name,
+                            category = item.category,
+                            imageKey = item.imageKey,
+                            customPhotoUri = item.customPhotoUri,
+                            size = 48.dp
+                        )
                         Column {
                             Text(item.name, fontWeight = FontWeight.Bold)
                             Text(item.category, style = MaterialTheme.typography.bodySmall)
@@ -659,6 +913,8 @@ private fun CatalogServiceDetailScreen(entityId: String?, state: PressingAppUiSt
         EmptyStateView(Icons.Filled.Sell, "Catalogue vide", "Ajoutez un vêtement depuis le catalogue pour définir ses prix.")
         return
     }
+    val context = LocalContext.current
+    val canManage = state.can(AppPermission.MANAGE_CATALOG)
     var name by remember(item.id) { mutableStateOf(item.name) }
     var category by remember(item.id) { mutableStateOf(item.category) }
     var pricingMode by remember(item.id) { mutableStateOf(item.pricingMode) }
@@ -669,6 +925,20 @@ private fun CatalogServiceDetailScreen(entityId: String?, state: PressingAppUiSt
     var express by remember(item.id) { mutableStateOf(item.expressExtraXof.toString()) }
     var stain by remember(item.id) { mutableStateOf(item.stainExtraXof.toString()) }
     var active by remember(item.id) { mutableStateOf(item.active) }
+    var imageKey by remember(item.id) { mutableStateOf(item.imageKey) }
+    var customPhotoUri by remember(item.id) { mutableStateOf(item.customPhotoUri) }
+    var showGalleryPicker by remember { mutableStateOf(false) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val savedPath = copyPickedPhotoToAppStorage(context, uri)
+            if (!savedPath.isNullOrBlank()) {
+                customPhotoUri = savedPath
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -680,42 +950,66 @@ private fun CatalogServiceDetailScreen(entityId: String?, state: PressingAppUiSt
         SectionHeader("Modifier le vêtement", "${item.name} • v${item.version}")
         Card(shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    GarmentCatalogThumbnail(articleName = name.ifBlank { item.name }, category = category, size = 72.dp, cornerRadius = 14.dp)
-                    Column {
-                        Text(name.ifBlank { item.name }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("Catégorie : $category | Mode : $pricingMode", style = MaterialTheme.typography.bodySmall)
+                if (canManage) {
+                    GarmentVisualSelectionCard(
+                        articleName = name.ifBlank { item.name },
+                        category = category,
+                        selectedImageKey = imageKey,
+                        customPhotoUri = customPhotoUri,
+                        onOpenGallery = { showGalleryPicker = true },
+                        onPickDevicePhoto = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onClearCustomPhoto = { customPhotoUri = "" }
+                    )
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GarmentCatalogThumbnail(
+                            articleName = name.ifBlank { item.name },
+                            category = category,
+                            imageKey = imageKey,
+                            customPhotoUri = customPhotoUri,
+                            size = 72.dp,
+                            cornerRadius = 14.dp
+                        )
+                        Column {
+                            Text(name.ifBlank { item.name }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Catégorie : $category | Mode : $pricingMode", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
-                PressingTextField(name, { name = it }, "Nom du vêtement *", modifier = Modifier.testTag("detail_garment_name"))
-                PressingTextField(category, { category = it }, "Catégorie")
+                PressingTextField(name, { if (canManage) name = it }, "Nom du vêtement *", modifier = Modifier.testTag("detail_garment_name"))
+                PressingTextField(category, { if (canManage) category = it }, "Catégorie")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("PIECE", "KG", "FORFAIT").forEach { mode ->
                         FilterChip(
                             selected = pricingMode == mode,
+                            enabled = canManage,
                             onClick = { pricingMode = mode },
                             label = { Text(mode) }
                         )
                     }
                 }
-                PressingTextField(wash, { wash = it.filter(Char::isDigit) }, "Lavage + Repassage (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                PressingTextField(iron, { iron = it.filter(Char::isDigit) }, "Repassage seul (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                PressingTextField(dry, { dry = it.filter(Char::isDigit) }, "Nettoyage à sec (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                PressingTextField(pro, { pro = it.filter(Char::isDigit) }, "Tarif Entreprise / Pro (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                PressingTextField(express, { express = it.filter(Char::isDigit) }, "Supplément Express (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                PressingTextField(stain, { stain = it.filter(Char::isDigit) }, "Supplément Détachage (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                PressingTextField(wash, { if (canManage) wash = it.filter(Char::isDigit) }, "Lavage + Repassage (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                PressingTextField(iron, { if (canManage) iron = it.filter(Char::isDigit) }, "Repassage seul (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                PressingTextField(dry, { if (canManage) dry = it.filter(Char::isDigit) }, "Nettoyage à sec (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                PressingTextField(pro, { if (canManage) pro = it.filter(Char::isDigit) }, "Tarif Entreprise / Pro (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                PressingTextField(express, { if (canManage) express = it.filter(Char::isDigit) }, "Supplément Express (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                PressingTextField(stain, { if (canManage) stain = it.filter(Char::isDigit) }, "Supplément Détachage (FCFA)", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Actif dans le catalogue", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = active, onCheckedChange = { active = it })
+                    Switch(checked = active, enabled = canManage, onCheckedChange = { active = it })
                 }
-                if (state.can(AppPermission.MANAGE_CATALOG)) {
+                if (canManage) {
                     Button(
                         enabled = name.trim().isNotBlank(),
                         onClick = {
@@ -730,7 +1024,9 @@ private fun CatalogServiceDetailScreen(entityId: String?, state: PressingAppUiSt
                                 expressExtraXof = express.toLongOrNull() ?: item.expressExtraXof,
                                 stainExtraXof = stain.toLongOrNull() ?: item.stainExtraXof,
                                 proPriceXof = pro.toLongOrNull() ?: item.proPriceXof,
-                                active = active
+                                active = active,
+                                imageKey = imageKey,
+                                customPhotoUri = customPhotoUri
                             )
                         },
                         modifier = Modifier
@@ -744,11 +1040,29 @@ private fun CatalogServiceDetailScreen(entityId: String?, state: PressingAppUiSt
             }
         }
     }
+
+    if (showGalleryPicker) {
+        GarmentGalleryPickerDialog(
+            selectedImageKey = imageKey,
+            onSelectAsset = { asset ->
+                imageKey = asset.id
+                customPhotoUri = ""
+                showGalleryPicker = false
+            },
+            onPickDevicePhoto = {
+                showGalleryPicker = false
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onDismiss = { showGalleryPicker = false }
+        )
+    }
 }
 
 @Composable
 private fun SupplementsAndDiscountsScreen(state: PressingAppUiState) {
-    val maxPct = RbacGuard.maxDiscountPercent(state.currentRole)
+    val maxPct = state.maxDiscountPercent
     Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionHeader("Suppléments & Remises", "Plafond de remise pour ${state.currentRole.labelFr} : $maxPct%")
         Card(shape = RoundedCornerShape(16.dp)) {

@@ -8,6 +8,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -28,17 +29,20 @@ import com.example.core.database.LocalAppPreferences
 import com.example.core.design.GarmentCatalogThumbnail
 import com.example.core.model.AppPermission
 import com.example.core.model.CatalogItem
+import com.example.core.model.Customer
 import com.example.core.model.FeatureModule
 import com.example.core.model.Garment
 import com.example.core.model.Order
 import com.example.core.model.OrderLine
 import com.example.core.model.Payment
 import com.example.core.model.PaymentStatus
+import com.example.core.model.RoleAccessPolicy
 import com.example.core.model.SaasPlanDefaults
 import com.example.core.model.SaasSubscriptionPlan
 import com.example.core.model.Tenant
 import com.example.core.model.UserProfile
 import com.example.core.model.UserRole
+import com.example.core.model.formatXof
 import com.example.core.navigation.AppNavigator
 import com.example.core.navigation.PressingRoutes
 import com.example.core.navigation.ScreenId
@@ -51,17 +55,23 @@ import com.example.feature.auth.AuthInputValidator
 import com.example.feature.auth.AuthScreen
 import com.example.feature.auth.OnboardingScreen
 import com.example.feature.auth.PasswordStrength
+import com.example.feature.auth.PressingLaunchSplashScreen
+import com.example.feature.auth.PressingYangoLoadingScreen
 import com.example.feature.auth.RegistrationAccountType
 import com.example.feature.auth.RegistrationDraft
 import com.example.feature.catalog.CatalogServicesHubScreen
+import com.example.feature.catalog.GarmentDraftSubmission
 import com.example.feature.catalog.GarmentPriceEditorForm
 import com.example.feature.dashboard.E003BottomTab
 import com.example.feature.dashboard.E003DashboardScreen
 import com.example.feature.dashboard.E003DashboardUiData
 import com.example.feature.delivery.HandoverProofContent
+import com.example.feature.orders.CounterOrderScreenContent
+import com.example.feature.orders.CounterOrderSubmission
 import com.example.feature.orders.PhotoCaptureStationContent
 import com.example.feature.orders.UniversalScannerScreen
 import com.example.feature.reports.SalesReportsScreen
+import com.example.ui.AiUiState
 import com.example.ui.CoreTenantBundle
 import com.example.ui.FinanceBundle
 import com.example.ui.OrdersWorkshopBundle
@@ -825,5 +835,426 @@ class PressingUiNavigationTest {
 
         assertEquals("Chemise Soie", savedName)
         assertEquals(1200L, savedWashPrice)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `screen authorization gate blocks suspended role and cross-role dashboards under super-admin policy`() {
+        var returnedToHome = false
+        val suspendedPolicy = RbacGuard.defaultPolicyFor(UserRole.RECEPTIONIST).copy(enabled = false)
+        val policies = mapOf(UserRole.RECEPTIONIST to suspendedPolicy)
+
+        composeRule.setContent {
+            PressingProTheme(darkTheme = false, reducedMotionOverride = true) {
+                ScreenAuthorizationGate(
+                    role = UserRole.RECEPTIONIST,
+                    screenId = ScreenId.E055,
+                    rolePolicies = policies,
+                    onBackHome = { returnedToHome = true }
+                ) {
+                    Text("Zone protégée", modifier = Modifier.testTag("protected_content_tag"))
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("access_denied_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("protected_content_tag").assertDoesNotExist()
+        composeRule.onNodeWithTag("access_denied_home_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(returnedToHome)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `super-admin roles and rights tab edits granular role policy and triggers dashboard preview`() {
+        var savedPolicy: RoleAccessPolicy? = null
+        var previewedRole: UserRole? = null
+
+        val sampleState = PressingAppUiState(
+            profile = UserProfile(
+                uid = "sa1",
+                email = "lebest2london@gmail.com",
+                displayName = "Super Admin"
+            ),
+            currentRole = UserRole.SUPER_ADMIN,
+            isPlatformSuperAdmin = true,
+            saasAdmin = SaasAdminBundle(
+                plans = SaasPlanDefaults.defaultPlans(),
+                rolePolicies = RbacGuard.defaultPolicies()
+            )
+        )
+
+        composeRule.setContent {
+            PressingProTheme(darkTheme = false, reducedMotionOverride = true) {
+                SuperAdminSaasDashboardScreen(
+                    state = sampleState,
+                    onTogglePlanFeature = { _, _, _ -> },
+                    onAddCustomFeature = { _, _, _ -> },
+                    onRemoveCustomFeature = { _, _ -> },
+                    onSavePlan = {},
+                    onApplyPlanToTenants = {},
+                    onUpdateTenantSubscription = { _, _, _, _ -> },
+                    onSwitchTenant = {},
+                    onOpenScreen = {},
+                    onSaveRolePolicy = { savedPolicy = it },
+                    onResetRolePolicy = {},
+                    onPreviewRoleDashboard = { previewedRole = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Switch to Rôles & Droits tab
+        composeRule.onNodeWithTag("dash_e035").performScrollToNode(hasTestTag("superadmin_tab_roles_rbac"))
+        composeRule.onNodeWithTag("superadmin_tab_roles_rbac").performClick()
+        composeRule.waitForIdle()
+
+        // Select Receptionist role chip
+        composeRule.onNodeWithTag("dash_e035").performScrollToNode(hasTestTag("rbac_role_selector_strip"))
+        composeRule.onNodeWithTag("rbac_role_chip_receptionist").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Toggle role active switch -> emits updated policy with enabled = false
+        composeRule.onNodeWithTag("dash_e035").performScrollToNode(hasTestTag("rbac_policy_summary_card"))
+        composeRule.onNodeWithTag("role_policy_enabled_switch").performClick()
+        composeRule.waitForIdle()
+
+        assertNotNull(savedPolicy)
+        assertEquals(UserRole.RECEPTIONIST.name, savedPolicy?.roleId)
+        assertEquals(false, savedPolicy?.enabled)
+
+        // Tap preview dashboard CTA -> emits preview callback for RECEPTIONIST
+        composeRule.onNodeWithTag("role_policy_preview_dash").performClick()
+        composeRule.waitForIdle()
+        assertEquals(UserRole.RECEPTIONIST, previewedRole)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `garment editor opens 216-image gallery, filters by category and search, and saves selected imageKey`() {
+        var submitted: GarmentDraftSubmission? = null
+
+        composeRule.setContent {
+            PressingProTheme(darkTheme = false, reducedMotionOverride = true) {
+                GarmentPriceEditorForm(
+                    existing = null,
+                    onSave = { _, _, _, _, _, _, _, _, _, _ -> },
+                    onSaveWithVisual = { submitted = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open the built-in 216-image garment gallery modal
+        composeRule.onNodeWithTag("garment_open_gallery_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("garment_gallery_dialog").assertIsDisplayed()
+
+        // Filter by Traditional category and search for "boubou"
+        composeRule.onNodeWithTag("gallery_cat_trad").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gallery_search_input").performTextInput("boubou")
+        composeRule.waitForIdle()
+
+        // Select the Boubou Blanc Brodé Or model from the grid
+        composeRule.onNodeWithTag("gallery_grid").performScrollToNode(hasTestTag("gallery_item_trad_boubou_blanc_or"))
+        composeRule.onNodeWithTag("gallery_item_trad_boubou_blanc_or").performClick()
+        composeRule.waitForIdle()
+
+        // Gallery closes, garment name auto-fills, and saving emits the selected imageKey
+        composeRule.onNodeWithTag("garment_gallery_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("garment_save_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertNotNull(submitted)
+        assertEquals("trad_boubou_blanc_or", submitted?.imageKey)
+        assertTrue(submitted?.name?.contains("Boubou", ignoreCase = true) == true)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `catalog screen hides add and edit garment controls when MANAGE_CATALOG is revoked by Super-Admin policy`() {
+        val chemise = CatalogItem(
+            id = "cat_chemise",
+            name = "Chemise",
+            category = "Hauts",
+            pricingMode = "PIECE",
+            washPriceXof = 500L,
+            ironPriceXof = 300L,
+            dryCleanPriceXof = 800L,
+            imageKey = "tops_chemise_blanche",
+            active = true
+        )
+        val restrictedPolicy = RbacGuard.defaultPolicyFor(UserRole.AGENCY_MANAGER).copy(
+            permissions = RbacGuard.defaultPolicyFor(UserRole.AGENCY_MANAGER)
+                .permissions
+                .filterNot { it == AppPermission.MANAGE_CATALOG.name }
+        )
+        val state = PressingAppUiState(
+            currentRole = UserRole.AGENCY_MANAGER,
+            core = CoreTenantBundle(catalogItems = listOf(chemise)),
+            saasAdmin = SaasAdminBundle(
+                rolePolicies = mapOf(UserRole.AGENCY_MANAGER to restrictedPolicy)
+            )
+        )
+
+        composeRule.setContent {
+            PressingProTheme(darkTheme = false, reducedMotionOverride = true) {
+                CatalogServicesHubScreen(
+                    state = state,
+                    onOpenCategories = {},
+                    onOpenGrid = {},
+                    onOpenSupplements = {},
+                    onOpenQuotes = {},
+                    onOpenDetail = {},
+                    onSaveGarment = { _, _, _, _, _, _, _, _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("catalog_add_garment_fab").assertDoesNotExist()
+        composeRule.onNodeWithTag("catalog_edit_garment_cat_chemise").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `launch splash screen renders logo and progress bar and triggers completion callback`() {
+        var finished = false
+        composeRule.setContent {
+            PressingProTheme(darkTheme = false, reducedMotionOverride = true) {
+                PressingLaunchSplashScreen(
+                    onFinished = { finished = true },
+                    minDurationMs = 50L
+                )
+            }
+        }
+        composeRule.onNodeWithTag("launch_splash_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("launch_splash_logo").assertIsDisplayed()
+        composeRule.onNodeWithTag("launch_splash_progress").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        assertTrue(finished)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `yango loading screen renders radar status pill and kinetic progress bar`() {
+        composeRule.setContent {
+            PressingProTheme(darkTheme = false, reducedMotionOverride = true) {
+                PressingYangoLoadingScreen(
+                    title = "Pressing Pro",
+                    statusSteps = listOf("Synchronisation de vos commandes…")
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("yango_loading_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("yango_loading_status").assertIsDisplayed()
+        composeRule.onNodeWithTag("yango_loading_bar").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `animated onboarding carousel displays story bars, pause control, and navigates across slides`() {
+        composeRule.setContent {
+            PressingProTheme(darkTheme = false, reducedMotionOverride = true) {
+                AuthScreen(
+                    isLoading = false,
+                    errorMessage = null,
+                    onGoogleSignIn = {},
+                    onGoogleRegister = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("onboarding_pager").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_story_bar_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_story_bar_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_story_bar_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_story_bar_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_autoplay_toggle").assertIsDisplayed().performClick()
+
+        // Tap slide 2 story bar -> transitions to 216-model visual catalog slide
+        composeRule.onNodeWithTag("onboarding_story_bar_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("216 MODÈLES INTÉGRÉS").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `super-admin dashboard exposes Comptoir CTA opening E054 and primary nav includes Comptoir`() {
+        val superAdminNav = PressingRoutes.primaryDestinationsFor(UserRole.SUPER_ADMIN)
+        val counterNav = superAdminNav.firstOrNull { it.key == "new_order" }
+        assertNotNull(counterNav)
+        assertEquals("Comptoir", counterNav?.label)
+
+        var openedScreen: ScreenId? = null
+        val sampleState = PressingAppUiState(
+            profile = UserProfile(
+                uid = "sa1",
+                email = "lebest2london@gmail.com",
+                displayName = "Super Admin"
+            ),
+            currentRole = UserRole.SUPER_ADMIN,
+            isPlatformSuperAdmin = true,
+            saasAdmin = SaasAdminBundle(plans = SaasPlanDefaults.defaultPlans())
+        )
+
+        composeRule.setContent {
+            PressingProTheme(darkTheme = false, reducedMotionOverride = true) {
+                SuperAdminSaasDashboardScreen(
+                    state = sampleState,
+                    onTogglePlanFeature = { _, _, _ -> },
+                    onAddCustomFeature = { _, _, _ -> },
+                    onRemoveCustomFeature = { _, _ -> },
+                    onSavePlan = {},
+                    onApplyPlanToTenants = {},
+                    onUpdateTenantSubscription = { _, _, _, _ -> },
+                    onSwitchTenant = {},
+                    onOpenScreen = { openedScreen = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("dash_e035").performScrollToNode(hasTestTag("superadmin_counter_cta"))
+        composeRule.onNodeWithTag("superadmin_counter_cta").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(ScreenId.E054, openedScreen)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `super-admin Counter screen adds items, updates quantities, toggles express, applies discount, and calculates real-time total`() {
+        val tenant1 = Tenant(id = "t1", name = "Pressing Plateau", taxRatePercent = 0.0)
+        val tenant2 = Tenant(id = "t2", name = "Pressing Cocody", taxRatePercent = 0.0)
+        val customer = Customer(id = "cust_1", name = "Awa Koné", phonePrimary = "+225 07 01 02 03 04")
+        val chemise = CatalogItem(
+            id = "cat_chemise",
+            name = "Chemise",
+            category = "Hauts",
+            washPriceXof = 500L,
+            ironPriceXof = 300L,
+            dryCleanPriceXof = 800L,
+            expressExtraXof = 200L,
+            imageKey = "tops_chemise_blanche",
+            active = true
+        )
+        val costume = CatalogItem(
+            id = "cat_costume",
+            name = "Costume",
+            category = "Costumes",
+            washPriceXof = 2500L,
+            ironPriceXof = 1000L,
+            dryCleanPriceXof = 3500L,
+            expressExtraXof = 500L,
+            imageKey = "suits_costume_bleu_marine",
+            active = true
+        )
+
+        val state = PressingAppUiState(
+            profile = UserProfile(uid = "sa1", email = "lebest2london@gmail.com", displayName = "Super Admin"),
+            currentRole = UserRole.SUPER_ADMIN,
+            isPlatformSuperAdmin = true,
+            core = CoreTenantBundle(
+                tenant = tenant1,
+                customers = listOf(customer),
+                catalogItems = listOf(chemise, costume)
+            ),
+            saasAdmin = SaasAdminBundle(
+                allTenants = listOf(tenant1, tenant2)
+            )
+        )
+
+        var switchedTenantId: String? = null
+        var submitted: CounterOrderSubmission? = null
+
+        composeRule.setContent {
+            PressingProTheme(darkTheme = false, reducedMotionOverride = true) {
+                CounterOrderScreenContent(
+                    state = state,
+                    busy = false,
+                    aiState = AiUiState.Idle,
+                    onBack = {},
+                    onSwitchTenant = { switchedTenantId = it },
+                    onQuickCreateCustomer = { _, _ -> },
+                    onSaveCatalogGarment = { _, _, _ -> },
+                    onAnalyzePhotoWithAi = { _, _ -> },
+                    onResetAiState = {},
+                    onSaveDraftOffline = { _, _, _, _, _, _, _ -> },
+                    onSubmitOrder = { submitted = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Counter screen & live total header start at 0 FCFA
+        composeRule.onNodeWithTag("counter_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("counter_live_total_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("counter_live_total_value", useUnmergedTree = true)
+            .assertTextContains(0L.formatXof())
+
+        // Super-Admin tenant switcher emits target tenant ID
+        composeRule.onNodeWithTag("counter_tenant_selector").assertIsDisplayed()
+        composeRule.onNodeWithTag("counter_tenant_chip_t2").performClick()
+        composeRule.waitForIdle()
+        assertEquals("t2", switchedTenantId)
+
+        // 1-tap add Chemise (500 FCFA) -> live total = 500 FCFA
+        composeRule.onNodeWithTag("counter_list").performScrollToNode(hasTestTag("counter_quick_add_cat_chemise"))
+        composeRule.onNodeWithTag("counter_quick_add_cat_chemise").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("validate_order_button")
+            .assertTextContains(500L.formatXof(), substring = true)
+
+        // 1-tap add Costume (2500 FCFA) -> live total = 3 000 FCFA
+        composeRule.onNodeWithTag("counter_quick_add_cat_costume").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("validate_order_button")
+            .assertTextContains(3000L.formatXof(), substring = true)
+
+        // Increment Chemise quantity from 1 -> 2 -> live total = 3 500 FCFA
+        composeRule.onNodeWithTag("counter_list").performScrollToNode(hasTestTag("counter_cart_line_0"))
+        composeRule.onNodeWithTag("counter_line_inc_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("counter_line_qty_0").assertTextContains("2")
+        composeRule.onNodeWithTag("validate_order_button")
+            .assertTextContains(3500L.formatXof(), substring = true)
+
+        // Toggle Express ON -> +2*200 + 1*500 = +900 FCFA -> live total = 4 400 FCFA
+        composeRule.onNodeWithTag("counter_list").performScrollToNode(hasTestTag("counter_express_switch"))
+        composeRule.onNodeWithTag("counter_express_switch").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("validate_order_button")
+            .assertTextContains(4400L.formatXof(), substring = true)
+
+        // Apply 400 FCFA discount and 1 500 FCFA deposit -> net total = 4 000 FCFA, balance = 2 500 FCFA
+        composeRule.onNodeWithTag("counter_discount_input").performTextReplacement("400")
+        composeRule.onNodeWithTag("new_order_paid_input").performTextReplacement("1500")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("counter_summary_total_value")
+            .assertTextContains(4000L.formatXof())
+
+        // Scroll back to pinned top card and verify real-time total & balance
+        composeRule.onNodeWithTag("counter_list").performScrollToNode(hasTestTag("counter_live_total_card"))
+        composeRule.onNodeWithTag("counter_live_total_value", useUnmergedTree = true)
+            .assertTextContains(4000L.formatXof())
+        composeRule.onNodeWithTag("counter_live_balance_value", useUnmergedTree = true)
+            .assertTextContains(2500L.formatXof())
+
+        // Validate order -> emits complete CounterOrderSubmission
+        composeRule.onNodeWithTag("validate_order_button").performClick()
+        composeRule.waitForIdle()
+        assertNotNull(submitted)
+        assertEquals("cust_1", submitted?.customer?.id)
+        assertEquals(2, submitted?.lines?.size)
+        assertEquals(2L, submitted?.lines?.get(0)?.quantity)
+        assertEquals(400L, submitted?.lines?.get(0)?.supplementsXof)
+        assertEquals(500L, submitted?.lines?.get(1)?.supplementsXof)
+        assertEquals(true, submitted?.express)
+        assertEquals(400L, submitted?.discountXof)
+        assertEquals(1500L, submitted?.paidXof)
     }
 }
